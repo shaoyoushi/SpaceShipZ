@@ -1,0 +1,8 @@
+services:
+  - type: web
+    name: spaceshipz
+    runtime: python
+    buildCommand: ""
+    startCommand: python server.py
+    healthCheckPath: /api/status
+    plan: free

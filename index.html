@@ -1,0 +1,438 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SpaceShipZ — 3D Starfighter Flight</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <!-- 3D WebGL Canvas Container -->
+  <div id="canvas-container"></div>
+
+  <!-- Screen Effects Overlays -->
+  <div id="damage-vignette" class="screen-overlay"></div>
+  <div id="boost-vignette" class="screen-overlay"></div>
+  <div id="reentry-vignette" class="screen-overlay"></div>
+
+  <!-- First-Person Cockpit HUD Overlay (visible only in 1st person while playing) -->
+  <div id="cockpit-hud" class="hidden" aria-hidden="true">
+    <div id="cockpit-reticle" class="cockpit-reticle">
+      <div class="reticle-ring"></div>
+      <div class="reticle-dot"></div>
+      <div class="reticle-bracket left"></div>
+      <div class="reticle-bracket right"></div>
+    </div>
+    <div id="horizon-indicator" class="horizon-indicator">
+      <div class="horizon-line left"></div>
+      <div class="horizon-center"></div>
+      <div class="horizon-line right"></div>
+    </div>
+    <div class="cockpit-edge-readout left">
+      <span class="micro-label">PITCH</span>
+      <span id="hud-pitch">0.0°</span>
+    </div>
+    <div class="cockpit-edge-readout right">
+      <span class="micro-label">ROLL</span>
+      <span id="hud-roll">0.0°</span>
+    </div>
+  </div>
+
+  <!-- In-Game HUD -->
+  <div id="hud" class="hidden">
+    <div class="hud-top">
+      <!-- Left: Score & Sector -->
+      <div class="hud-panel score-panel">
+        <div class="hud-row">
+          <div class="stat-block">
+            <span class="stat-label">SCORE</span>
+            <span id="hud-score" class="stat-value">0</span>
+          </div>
+          <div class="stat-block">
+            <span class="stat-label">KILLS</span>
+            <span id="hud-kills" class="stat-value accent-danger">0</span>
+          </div>
+          <div class="stat-block multiplier-block">
+            <span class="stat-label">MULT</span>
+            <span id="hud-multiplier" class="stat-value accent-cyan">x1.0</span>
+          </div>
+        </div>
+        <div class="hud-subrow">
+          <span id="hud-sector" class="sector-badge">SECTOR 1 · ASTEROID BELT</span>
+          <span class="best-mini">BEST <strong id="hud-best">0</strong></span>
+        </div>
+      </div>
+
+      <!-- Center: Quick View Toggle & Controls -->
+      <div class="hud-center-controls">
+        <button id="btn-hud-camera" class="hud-pill camera-pill" title="Switch Camera View (V or C)">
+          <span class="pill-dot"></span>
+          <span id="hud-camera-label">3RD PERSON</span>
+          <kbd>V</kbd>
+        </button>
+        <button id="btn-hud-mouse" class="hud-pill icon-pill" title="Toggle Mouse Steering (M)">
+          <span id="hud-mouse-label">MOUSE: OFF</span>
+          <kbd>M</kbd>
+        </button>
+        <button id="btn-hud-mute" class="hud-pill icon-pill" title="Mute / Unmute Audio (N)">
+          <span id="hud-mute-label">SFX: ON</span>
+        </button>
+        <button id="btn-hud-pause" class="hud-pill icon-pill" title="Pause Game (P or Esc)">
+          <span>PAUSE</span>
+          <kbd>P</kbd>
+        </button>
+        <div id="mp-status-pill" class="hud-pill mp-pill offline" title="Multiplayer Room Status">
+          <span class="mp-dot"></span>
+          <span id="mp-status-text">OFFLINE</span>
+        </div>
+      </div>
+
+      <!-- Right: Speed & Distance -->
+      <div class="hud-panel speed-panel">
+        <div class="stat-block align-right">
+          <span class="stat-label">VELOCITY</span>
+          <span class="stat-value"><span id="hud-speed">120</span> <small>KM/S</small></span>
+        </div>
+        <div class="stat-block align-right">
+          <span class="stat-label">DISTANCE</span>
+          <span class="stat-value small"><span id="hud-distance">0.0</span> <small>KM</small></span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Planetary Approach / Atmosphere Entry Banner -->
+    <div id="planet-approach-hud" class="planet-approach hidden">
+      <div class="approach-info">
+        <span id="approach-tag" class="approach-tag">ORBITAL APPROACH</span>
+        <strong id="approach-name">AETHER PRIME</strong>
+        <span id="approach-alt" class="approach-alt">ALT 120 M</span>
+      </div>
+      <button id="btn-hud-land" class="land-btn hidden">VTOL LAND <kbd>L</kbd></button>
+    </div>
+
+    <!-- Piloted VTOL Powered Landing Guidance HUD -->
+    <div id="vtol-hud" class="vtol-hud hidden">
+      <div class="vtol-top">
+        <span class="vtol-badge">VTOL LANDING GEAR DEPLOYED</span>
+        <strong id="vtol-planet-name">AETHER PRIME</strong>
+      </div>
+      <div class="vtol-readouts">
+        <div class="vtol-metric">
+          <span>ALTITUDE</span>
+          <strong id="vtol-alt">42 M</strong>
+        </div>
+        <div class="vtol-metric">
+          <span>VERT SPEED</span>
+          <strong id="vtol-vspeed">-4.0 M/S</strong>
+        </div>
+        <div class="vtol-metric">
+          <span>GROUND SPD</span>
+          <strong id="vtol-gspd">12 M/S</strong>
+        </div>
+      </div>
+      <div class="vtol-controls">
+        <span><kbd>W A S D</kbd> Position</span>
+        <span><kbd>Z</kbd> / <kbd>CTRL</kbd> Descend</span>
+        <span><kbd>SPACE</kbd> Hover / Climb</span>
+        <button id="btn-vtol-abort" class="vtol-abort-btn">ABORT <kbd>L</kbd></button>
+      </div>
+    </div>
+
+    <!-- EVA On-Foot Exploration HUD -->
+    <div id="eva-hud" class="vtol-hud eva-hud hidden">
+      <div class="vtol-top">
+        <span class="vtol-badge">EVA · SURFACE EXPLORATION</span>
+        <strong id="eva-planet">AETHER PRIME</strong>
+      </div>
+      <div class="vtol-readouts">
+        <div class="vtol-metric"><span>FROM SHIP</span><strong id="eva-dist">0 M</strong></div>
+        <div class="vtol-metric"><span>SAMPLES</span><strong id="eva-samples">0 / 12</strong></div>
+        <div class="vtol-metric"><span>STONE</span><strong id="eva-stone">0</strong></div>
+        <div class="vtol-metric"><span>SUIT</span><strong id="eva-suit">100%</strong></div>
+      </div>
+      <div class="vtol-controls">
+        <span><kbd>W A S D</kbd> Walk</span>
+        <span><kbd>←</kbd><kbd>→</kbd> Turn</span>
+        <span><kbd>↑</kbd><kbd>↓</kbd> Look</span>
+        <span><kbd>SHIFT</kbd> Sprint</span>
+        <span><kbd>SPACE</kbd> Jump / Swim</span>
+        <span><kbd>LMB</kbd>/<kbd>F</kbd> Mine</span>
+        <span><kbd>RMB</kbd>/<kbd>R</kbd> Place stone</span>
+        <span id="eva-prompt" class="eva-prompt"><kbd>E</kbd> ENTER SHIP</span>
+      </div>
+    </div>
+    <div id="eva-cross" class="eva-cross hidden"></div>
+    <div id="eva-target" class="eva-target hidden"></div>
+
+    <!-- Vehicle Exploration HUD (Flight Capsule & Surface Rover) -->
+    <div id="vehicle-hud" class="vtol-hud vehicle-hud hidden">
+      <div class="vtol-top">
+        <span id="vehicle-badge" class="vtol-badge">FLIGHT CAPSULE · LOW-ALT SCOUT</span>
+        <strong id="vehicle-planet">AETHER PRIME</strong>
+      </div>
+      <div class="vtol-readouts">
+        <div class="vtol-metric"><span>FROM SHIP</span><strong id="vehicle-dist">0 M</strong></div>
+        <div class="vtol-metric"><span>SPEED</span><strong id="vehicle-speed">0 M/S</strong></div>
+        <div class="vtol-metric"><span id="vehicle-third-label">ALTITUDE</span><strong id="vehicle-third-val">6 M</strong></div>
+      </div>
+      <div class="vtol-controls">
+        <span id="vehicle-hint-move"><kbd>W A S D</kbd> Fly</span>
+        <span id="vehicle-hint-vert"><kbd>SPACE</kbd> Climb · <kbd>Z</kbd> Descend</span>
+        <span><kbd>SHIFT</kbd> Turbo</span>
+        <span><kbd>V</kbd> View</span>
+        <button id="btn-vehicle-return" class="land-btn">RETURN TO SHIP <kbd>E</kbd></button>
+      </div>
+    </div>
+
+    <!-- Landed Surface Exploration Panel -->
+    <div id="surface-panel" class="surface-panel hidden">
+      <div class="surface-header">
+        <div>
+          <div id="surface-biome" class="surface-eyebrow">TERRAN OCEAN WORLD</div>
+          <h3 id="surface-name" class="surface-title">AETHER PRIME</h3>
+        </div>
+        <span id="surface-status" class="surface-badge">SYSTEMS REPAIRED</span>
+      </div>
+      <div class="surface-stats">
+        <div class="surface-stat"><span>GRAVITY</span><strong id="surface-grav">1.00 G</strong></div>
+        <div class="surface-stat"><span>SURFACE TEMP</span><strong id="surface-temp">+18°C</strong></div>
+        <div class="surface-stat"><span>ATMOSPHERE</span><strong id="surface-atmo">Nitrogen-Oxygen</strong></div>
+        <div class="surface-stat"><span>WORLDS VISITED</span><strong id="surface-count">1</strong></div>
+      </div>
+      <div class="surface-actions">
+        <button id="btn-exit-ship" class="secondary-btn exit-btn">EXIT SHIP · EXPLORE ON FOOT <kbd>E</kbd></button>
+        <div class="vehicle-deploy-row">
+          <button id="btn-deploy-capsule" class="secondary-btn vehicle-btn">FLIGHT CAPSULE <kbd>B</kbd></button>
+          <button id="btn-deploy-rover" class="secondary-btn vehicle-btn rover-btn">ROVER CAR <kbd>G</kbd></button>
+        </div>
+        <button id="btn-takeoff" class="primary-btn compact-btn">LAUNCH TO ORBIT <kbd class="inline-kbd">L</kbd> / <kbd class="inline-kbd">SPACE</kbd></button>
+      </div>
+    </div>
+
+    <!-- Floating Callouts (Near Miss, Gate Bonus, Sector Up, Shield Restored) -->
+    <div id="callout-container"></div>
+
+    <!-- Compact Multiplayer Chat Feed & Input (Press T to chat) -->
+    <div id="mp-chat" class="mp-chat">
+      <div id="mp-chat-log" class="mp-chat-log"></div>
+      <div id="mp-chat-input-row" class="mp-chat-input-row hidden">
+        <input id="mp-chat-input" type="text" maxlength="160" placeholder="Say something... (Enter)" />
+      </div>
+    </div>
+
+    <!-- Bottom HUD: Hull/Shields, Plasma Cannons & Boost Energy -->
+    <div class="hud-bottom">
+      <div class="hud-panel bar-panel">
+        <div class="bar-header">
+          <span class="stat-label">SHIELDS / HULL</span>
+          <span id="hud-shield-text" class="bar-value">3 / 3</span>
+        </div>
+        <div id="shield-pips" class="shield-pips">
+          <div class="shield-pip active"></div>
+          <div class="shield-pip active"></div>
+          <div class="shield-pip active"></div>
+        </div>
+      </div>
+
+      <div class="hud-panel bar-panel weapon-panel">
+        <div class="bar-header">
+          <span class="stat-label">PLASMA GUNS <kbd>CLICK</kbd> / <kbd>F</kbd></span>
+          <span id="hud-weapon-text" class="bar-value">READY</span>
+        </div>
+        <div class="progress-track">
+          <div id="weapon-bar" class="progress-fill weapon-fill" style="width: 100%"></div>
+        </div>
+      </div>
+
+      <div class="hud-panel bar-panel">
+        <div class="bar-header">
+          <span class="stat-label">AFTERBURNER <kbd>SPACE</kbd></span>
+          <span id="hud-boost-text" class="bar-value">100%</span>
+        </div>
+        <div class="progress-track">
+          <div id="boost-bar" class="progress-fill boost-fill" style="width: 100%"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Start / Title Screen -->
+  <div id="menu-screen" class="modal-screen">
+    <div class="menu-card">
+      <div class="title-eyebrow">DEEP SPACE INTERCEPTOR</div>
+      <h1 class="game-title">SPACESHIP<span class="title-accent">Z</span></h1>
+      <p class="subtitle">Explore infinite procedural planets you can land on, dogfight hostile starfighters, and fly freely 360° in deep space.</p>
+
+      <!-- Camera Perspective Choice -->
+      <div class="selector-section">
+        <div class="section-label">SELECT CAMERA PERSPECTIVE <span class="hint">(switch anytime with V)</span></div>
+        <div class="camera-cards" role="radiogroup" aria-label="Camera perspective">
+          <button type="button" class="choice-card" data-camera="first" id="menu-cam-first">
+            <div class="choice-icon" aria-hidden="true">
+              <svg viewBox="0 0 48 32" fill="none">
+                <path d="M4 28L12 8H36L44 28" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>
+                <circle cx="24" cy="17" r="5" stroke="currentColor" stroke-width="1.8"/>
+                <line x1="24" y1="9" x2="24" y2="12" stroke="currentColor" stroke-width="1.5"/>
+                <line x1="24" y1="22" x2="24" y2="25" stroke="currentColor" stroke-width="1.5"/>
+                <line x1="16" y1="17" x2="19" y2="17" stroke="currentColor" stroke-width="1.5"/>
+                <line x1="29" y1="17" x2="32" y2="17" stroke="currentColor" stroke-width="1.5"/>
+              </svg>
+            </div>
+            <div class="choice-body">
+              <div class="choice-title">First-Person</div>
+              <div class="choice-desc">Inside the 3D cockpit canopy with holographic flight HUD</div>
+            </div>
+            <div class="choice-check"></div>
+          </button>
+
+          <button type="button" class="choice-card selected" data-camera="third" id="menu-cam-third">
+            <div class="choice-icon" aria-hidden="true">
+              <svg viewBox="0 0 48 32" fill="none">
+                <path d="M24 6L30 20L42 25L29 24L24 28L19 24L6 25L18 20L24 6Z" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>
+                <circle cx="24" cy="17" r="2.2" fill="currentColor"/>
+              </svg>
+            </div>
+            <div class="choice-body">
+              <div class="choice-title">Third-Person</div>
+              <div class="choice-desc">Dynamic chase camera trailing behind your starfighter</div>
+            </div>
+            <div class="choice-check"></div>
+          </button>
+        </div>
+      </div>
+
+      <!-- Difficulty & Options Row -->
+      <div class="options-row">
+        <div class="option-group">
+          <span class="section-label">FLIGHT MODE</span>
+          <div class="segmented-control" id="difficulty-selector">
+            <button type="button" class="seg-btn" data-diff="peaceful">Peaceful</button>
+            <button type="button" class="seg-btn active" data-diff="standard">Standard</button>
+            <button type="button" class="seg-btn" data-diff="ace">Ace Pilot</button>
+          </div>
+        </div>
+        <div class="option-group">
+          <span class="section-label">CONTROLS</span>
+          <label class="toggle-chip">
+            <input type="checkbox" id="opt-invert-y" />
+            <span>Invert Pitch (Y)</span>
+          </label>
+        </div>
+      </div>
+
+      <!-- Online Multiplayer Callsign & Room -->
+      <div class="mp-menu-row">
+        <div class="mp-field">
+          <span class="section-label">CALLSIGN</span>
+          <input id="mp-name-input" type="text" maxlength="18" placeholder="PILOT-1" />
+        </div>
+        <div class="mp-field">
+          <span class="section-label">ROOM CODE</span>
+          <input id="mp-room-input" type="text" maxlength="16" placeholder="GLOBAL" />
+        </div>
+        <button type="button" id="btn-mp-join" class="mp-join-btn">JOIN</button>
+        <span id="mp-menu-status" class="mp-menu-status">CONNECTING...</span>
+      </div>
+
+      <button id="btn-launch" class="primary-btn">
+        <span>LAUNCH MISSION</span>
+        <span class="btn-arrow">→</span>
+      </button>
+
+      <!-- Controls Reference -->
+      <div class="controls-grid">
+        <div class="control-item"><kbd>W A S D</kbd> / <kbd>Arrows</kbd> <span>Fly / VTOL Glide</span></div>
+        <div class="control-item"><kbd>Click</kbd> / <kbd>F</kbd> <span>Fire Guns</span></div>
+        <div class="control-item"><kbd>Space</kbd> / <kbd>Z</kbd> <span>Boost / Brake-Descend</span></div>
+        <div class="control-item"><kbd>L</kbd> <span>VTOL Land / Takeoff</span></div>
+        <div class="control-item"><kbd>V</kbd> / <kbd>C</kbd> <span>1st / 3rd Person</span></div>
+        <div class="control-item"><kbd>E</kbd> <span>Exit Ship (landed) / Roll</span></div>
+      </div>
+
+      <div class="menu-footer">
+        <span>HIGH SCORE: <strong id="menu-best-score">0</strong></span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Pause Screen -->
+  <div id="pause-screen" class="modal-screen hidden">
+    <div class="menu-card compact">
+      <div class="title-eyebrow">SYSTEM PAUSED</div>
+      <h2 class="modal-title">FLIGHT ON HOLD</h2>
+
+      <div class="selector-section">
+        <div class="section-label">CAMERA PERSPECTIVE</div>
+        <div class="segmented-control wide" id="pause-camera-selector">
+          <button type="button" class="seg-btn" data-camera="first">First-Person Cockpit</button>
+          <button type="button" class="seg-btn active" data-camera="third">Third-Person Chase</button>
+        </div>
+      </div>
+
+      <div class="button-stack">
+        <button id="btn-resume" class="primary-btn">RESUME FLIGHT</button>
+        <button id="btn-pause-restart" class="secondary-btn">RESTART MISSION</button>
+        <button id="btn-pause-menu" class="ghost-btn">RETURN TO HANGAR</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Game Over Screen -->
+  <div id="gameover-screen" class="modal-screen hidden">
+    <div class="menu-card compact">
+      <div class="title-eyebrow danger">HULL BREACH DETECTED</div>
+      <h2 class="modal-title">MISSION TERMINATED</h2>
+      <div id="new-record-badge" class="record-badge hidden">★ NEW HIGH SCORE ★</div>
+
+      <div class="stats-summary">
+        <div class="summary-tile">
+          <span class="stat-label">FINAL SCORE</span>
+          <span id="go-score" class="summary-value accent-cyan">0</span>
+        </div>
+        <div class="summary-tile">
+          <span class="stat-label">ENEMIES DESTROYED</span>
+          <span id="go-kills" class="summary-value accent-danger">0</span>
+        </div>
+        <div class="summary-tile">
+          <span class="stat-label">DISTANCE</span>
+          <span id="go-distance" class="summary-value">0.0 KM</span>
+        </div>
+        <div class="summary-tile">
+          <span class="stat-label">BEST SCORE</span>
+          <span id="go-best" class="summary-value accent-amber">0</span>
+        </div>
+      </div>
+
+      <div class="selector-section">
+        <div class="section-label">NEXT LAUNCH CAMERA</div>
+        <div class="segmented-control wide" id="go-camera-selector">
+          <button type="button" class="seg-btn" data-camera="first">First-Person</button>
+          <button type="button" class="seg-btn active" data-camera="third">Third-Person</button>
+        </div>
+      </div>
+
+      <div class="button-stack">
+        <button id="btn-retry" class="primary-btn">FLY AGAIN <kbd class="inline-kbd">ENTER</kbd></button>
+        <button id="btn-go-menu" class="ghost-btn">HANGAR MENU</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Three.js (Primary CDN + Fallback) -->
+  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js"
+          onerror="this.onerror=null;this.src='https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js';"></script>
+
+  <!-- Game Modules -->
+  <script src="js/textures.js"></script>
+  <script src="js/audio.js"></script>
+  <script src="js/environment.js"></script>
+  <script src="js/planets.js"></script>
+  <script src="js/ship.js?v=2"></script>
+  <script src="js/vehicles.js?v=1"></script>
+  <script src="js/astronaut.js"></script>
+  <script src="js/obstacles.js"></script>
+  <script src="js/combat.js?v=2"></script>
+  <script src="js/multiplayer.js?v=1"></script>
+  <script src="js/game.js?v=6"></script>
+</body>
+</html>
