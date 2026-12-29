@@ -74,6 +74,9 @@
           <span id="hud-mouse-label">MOUSE: OFF</span>
           <kbd>M</kbd>
         </button>
+        <button id="btn-hud-mobile" class="hud-pill icon-pill" title="Toggle Mobile Touch Controls">
+          <span id="hud-mobile-label">MOBILE: OFF</span>
+        </button>
         <button id="btn-hud-mute" class="hud-pill icon-pill" title="Mute / Unmute Audio (N)">
           <span id="hud-mute-label">SFX: ON</span>
         </button>
@@ -220,6 +223,29 @@
       </div>
     </div>
 
+    <!-- On-Screen Mobile Touch Controls -->
+    <div id="mobile-controls" class="mobile-controls hidden" aria-hidden="true">
+      <div id="mobile-stick-zone" class="mobile-stick-zone">
+        <div class="mobile-stick-base">
+          <div id="mobile-stick-knob" class="mobile-stick-knob"></div>
+        </div>
+      </div>
+
+      <div class="mobile-actions">
+        <div class="mobile-btn-row">
+          <button type="button" id="m-btn-roll-l" class="m-btn small">↺</button>
+          <button type="button" id="m-btn-roll-r" class="m-btn small">↻</button>
+          <button type="button" id="m-btn-cam" class="m-btn small">CAM</button>
+          <button type="button" id="m-btn-action" class="m-btn action">LAND/E</button>
+        </div>
+        <div class="mobile-btn-row">
+          <button type="button" id="m-btn-down" class="m-btn">DESC/R</button>
+          <button type="button" id="m-btn-boost" class="m-btn boost">BOOST</button>
+          <button type="button" id="m-btn-fire" class="m-btn fire">FIRE</button>
+        </div>
+      </div>
+    </div>
+
     <!-- Bottom HUD: Hull/Shields, Plasma Cannons & Boost Energy -->
     <div class="hud-bottom">
       <div class="hud-panel bar-panel">
@@ -313,10 +339,16 @@
         </div>
         <div class="option-group">
           <span class="section-label">CONTROLS</span>
-          <label class="toggle-chip">
-            <input type="checkbox" id="opt-invert-y" />
-            <span>Invert Pitch (Y)</span>
-          </label>
+          <div class="toggle-stack">
+            <label class="toggle-chip">
+              <input type="checkbox" id="opt-invert-y" />
+              <span>Invert Pitch (Y)</span>
+            </label>
+            <label class="toggle-chip">
+              <input type="checkbox" id="opt-mobile-mode" />
+              <span>Mobile Mode</span>
+            </label>
+          </div>
         </div>
       </div>
 
@@ -432,7 +464,7 @@
   <script src="js/astronaut.js"></script>
   <script src="js/obstacles.js"></script>
   <script src="js/combat.js?v=2"></script>
-  <script src="js/multiplayer.js?v=1"></script>
-  <script src="js/game.js?v=6"></script>
+  <script src="js/multiplayer.js?v=2"></script>
+  <script src="js/game.js?v=7"></script>
 </body>
 </html>

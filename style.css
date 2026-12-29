@@ -1060,6 +1060,125 @@ kbd {
   outline: none;
 }
 
+.toggle-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+/* ---------- Mobile On-Screen Touch Controls ---------- */
+.mobile-controls {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 20;
+}
+
+.mobile-stick-zone {
+  position: fixed;
+  left: 22px;
+  bottom: 94px;
+  width: 148px;
+  height: 148px;
+  pointer-events: auto;
+  touch-action: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.mobile-stick-base {
+  width: 124px;
+  height: 124px;
+  border-radius: 50%;
+  background: rgba(8, 16, 36, 0.48);
+  border: 2px solid rgba(56, 189, 248, 0.48);
+  box-shadow: 0 0 24px rgba(56, 189, 248, 0.18), inset 0 0 18px rgba(0, 0, 0, 0.45);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.mobile-stick-knob {
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 35%, #bae6fd, #0284c7);
+  border: 2px solid rgba(255, 255, 255, 0.75);
+  box-shadow: 0 0 16px rgba(56, 189, 248, 0.65);
+  will-change: transform;
+}
+
+.mobile-actions {
+  position: fixed;
+  right: 18px;
+  bottom: 94px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 10px;
+  pointer-events: auto;
+  touch-action: none;
+}
+
+.mobile-btn-row {
+  display: flex;
+  gap: 9px;
+}
+
+.m-btn {
+  min-width: 62px;
+  height: 54px;
+  padding: 0 12px;
+  border-radius: 14px;
+  background: rgba(8, 16, 36, 0.68);
+  border: 1.5px solid rgba(148, 163, 184, 0.42);
+  color: #f8fafc;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.6px;
+  backdrop-filter: blur(8px);
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.m-btn.small {
+  min-width: 48px;
+  height: 44px;
+  font-size: 12px;
+}
+
+.m-btn.fire {
+  background: rgba(244, 63, 94, 0.3);
+  border-color: rgba(251, 113, 133, 0.85);
+  color: #ffe4e6;
+}
+
+.m-btn.boost {
+  background: rgba(56, 189, 248, 0.28);
+  border-color: rgba(103, 232, 249, 0.85);
+  color: #e0f2fe;
+}
+
+.m-btn.action {
+  background: rgba(52, 211, 153, 0.28);
+  border-color: rgba(110, 231, 183, 0.85);
+  color: #d1fae5;
+}
+
+.m-btn.pressed {
+  transform: scale(0.93);
+  filter: brightness(1.3);
+}
+
+body.mobile-mode .mp-chat {
+  left: 16px;
+  bottom: 256px;
+  width: 220px;
+}
+
 /* ---------- Floating Callouts ---------- */
 #callout-container {
   position: fixed;

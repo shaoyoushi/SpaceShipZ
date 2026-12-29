@@ -78,6 +78,12 @@ class SpaceShipZGame {
     this.difficulty = 'standard';
     this.invertY = false;
     this.mouseSteer = false;
+    const savedMobile = localStorage.getItem('spaceshipz_mobile');
+    this.mobileMode =
+      savedMobile !== null
+        ? savedMobile === '1'
+        : 'ontouchstart' in window || navigator.maxTouchPoints > 0;
+    this.mobileStick = { active: false, x: 0, y: 0, id: null };
 
     // 3D Quaternion Camera Rig state (0 = third-person, 1 = first-person)
     this.cameraBlend = this.cameraMode === 'first' ? 1 : 0;
@@ -224,6 +230,19 @@ class SpaceShipZGame {
       hudCameraLabel: document.getElementById('hud-camera-label'),
       btnHudMouse: document.getElementById('btn-hud-mouse'),
       hudMouseLabel: document.getElementById('hud-mouse-label'),
+      btnHudMobile: document.getElementById('btn-hud-mobile'),
+      hudMobileLabel: document.getElementById('hud-mobile-label'),
+      optMobileMode: document.getElementById('opt-mobile-mode'),
+      mobileControls: document.getElementById('mobile-controls'),
+      mobileStickZone: document.getElementById('mobile-stick-zone'),
+      mobileStickKnob: document.getElementById('mobile-stick-knob'),
+      mBtnRollL: document.getElementById('m-btn-roll-l'),
+      mBtnRollR: document.getElementById('m-btn-roll-r'),
+      mBtnCam: document.getElementById('m-btn-cam'),
+      mBtnAction: document.getElementById('m-btn-action'),
+      mBtnDown: document.getElementById('m-btn-down'),
+      mBtnBoost: document.getElementById('m-btn-boost'),
+      mBtnFire: document.getElementById('m-btn-fire'),
       btnHudMute: document.getElementById('btn-hud-mute'),
       hudMuteLabel: document.getElementById('hud-mute-label'),
       btnHudPause: document.getElementById('btn-hud-pause'),
@@ -573,6 +592,152 @@ class SpaceShipZGame {
         this.mp.setProfile(this.el.mpNameInput.value, this.el.mpRoomInput.value);
       }
     });
+
+    // Mobile Mode toggle (Start screen + HUD pill)
+    this.el.optMobileMode.checked = this.mobileMode;
+    this.el.optMobileMode.addEventListener('change', (e) => {
+      this.setMobileMode(e.target.checked);
+    });
+    this.el.btnHudMobile.addEventListener('click', () => {
+      this.setMobileMode(!this.mobileMode);
+      this.el.btnHudMobile.blur();
+    });
+
+    this._bindMobileControls();
+  }
+
+  setMobileMode(enabled) {
+    this.mobileMode = !!enabled;
+    localStorage.setItem('spaceshipz_mobile', this.mobileMode ? '1' : '0');
+    this.el.optMobileMode.checked = this.mobileMode;
+    if (!this.mobileMode) {
+      this.mobileStick.active = false;
+      this.mobileStick.x = 0;
+      this.mobileStick.y = 0;
+      this.el.mobileStickKnob.style.transform = 'translate(0px, 0px)';
+    }
+    document.body.classList.toggle('mobile-mode', this.mobileMode);
+    this._syncUI();
+  }
+
+  _bindMobileControls() {
+    const zone = this.el.mobileStickZone;
+    const knob = this.el.mobileStickKnob;
+    const maxDist = 42;
+
+    const updateStick = (clientX, clientY) => {
+      const rect = zone.getBoundingClientRect();
+      const cx = rect.left + rect.width * 0.5;
+      const cy = rect.top + rect.height * 0.5;
+      let dx = clientX - cx;
+      let dy = clientY - cy;
+      const dist = Math.hypot(dx, dy);
+      if (dist > maxDist) {
+        dx = (dx / dist) * maxDist;
+        dy = (dy / dist) * maxDist;
+      }
+      knob.style.transform = `translate(${dx}px, ${dy}px)`;
+      this.mobileStick.x = dx / maxDist;
+      this.mobileStick.y = -dy / maxDist;
+      // Map joystick into WASD for VTOL / EVA / Capsule / Rover seamlessly
+      this.keys['KeyA'] = this.mobileStick.x < -0.3;
+      this.keys['KeyD'] = this.mobileStick.x > 0.3;
+      this.keys['KeyW'] = this.mobileStick.y > 0.3;
+      this.keys['KeyS'] = this.mobileStick.y < -0.3;
+    };
+
+    const releaseStick = () => {
+      this.mobileStick.active = false;
+      this.mobileStick.id = null;
+      this.mobileStick.x = 0;
+      this.mobileStick.y = 0;
+      knob.style.transform = 'translate(0px, 0px)';
+      this.keys['KeyA'] = false;
+      this.keys['KeyD'] = false;
+      this.keys['KeyW'] = false;
+      this.keys['KeyS'] = false;
+    };
+
+    zone.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      this.mobileStick.active = true;
+      this.mobileStick.id = e.pointerId;
+      try { zone.setPointerCapture(e.pointerId); } catch (err) {}
+      updateStick(e.clientX, e.clientY);
+    });
+    zone.addEventListener('pointermove', (e) => {
+      if (!this.mobileStick.active || e.pointerId !== this.mobileStick.id) return;
+      e.preventDefault();
+      updateStick(e.clientX, e.clientY);
+    });
+    zone.addEventListener('pointerup', (e) => {
+      if (e.pointerId === this.mobileStick.id) releaseStick();
+    });
+    zone.addEventListener('pointercancel', (e) => {
+      if (e.pointerId === this.mobileStick.id) releaseStick();
+    });
+
+    const bindHold = (btn, onDown, onUp) => {
+      btn.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        btn.classList.add('pressed');
+        try { btn.setPointerCapture(e.pointerId); } catch (err) {}
+        onDown();
+      });
+      const end = (e) => {
+        e.preventDefault();
+        btn.classList.remove('pressed');
+        onUp();
+      };
+      btn.addEventListener('pointerup', end);
+      btn.addEventListener('pointercancel', end);
+      btn.addEventListener('pointerleave', end);
+    };
+
+    bindHold(this.el.mBtnFire, () => {
+      this.keys['KeyF'] = true;
+      if (this.state === 'onfoot') this.footMineHeld = true;
+    }, () => {
+      this.keys['KeyF'] = false;
+      this.footMineHeld = false;
+    });
+
+    bindHold(this.el.mBtnBoost, () => {
+      this.keys['Space'] = true;
+      this.keys['ShiftLeft'] = true;
+    }, () => {
+      this.keys['Space'] = false;
+      this.keys['ShiftLeft'] = false;
+    });
+
+    bindHold(this.el.mBtnDown, () => {
+      if (this.state === 'onfoot') this.footPlaceHeld = true;
+      else this.keys['KeyZ'] = true;
+    }, () => {
+      this.footPlaceHeld = false;
+      this.keys['KeyZ'] = false;
+    });
+
+    bindHold(this.el.mBtnRollL, () => { this.keys['KeyQ'] = true; }, () => { this.keys['KeyQ'] = false; });
+    bindHold(this.el.mBtnRollR, () => { this.keys['KeyE'] = true; }, () => { this.keys['KeyE'] = false; });
+
+    this.el.mBtnCam.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      this.toggleCameraMode();
+    });
+
+    this.el.mBtnAction.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (this.state === 'playing') this._tryInitiateVtolLanding();
+      else if (this.state === 'vtol') this._abortVtolToFlight();
+      else if (this.state === 'landed') this._exitShip();
+      else if (this.state === 'onfoot') this._enterShip();
+      else if (this.state === 'capsule' || this.state === 'rover') this._returnFromVehicle();
+    });
   }
 
   _appendChatLine(name, text, colorHex = 0x38bdf8) {
@@ -670,6 +835,22 @@ class SpaceShipZGame {
 
     this.el.hudMouseLabel.textContent = this.mouseSteer ? 'MOUSE: ON' : 'MOUSE: OFF';
     this.el.btnHudMouse.classList.toggle('active-toggle', this.mouseSteer);
+
+    if (this.el.hudMobileLabel) {
+      this.el.hudMobileLabel.textContent = this.mobileMode ? 'MOBILE: ON' : 'MOBILE: OFF';
+      this.el.btnHudMobile.classList.toggle('active-toggle', this.mobileMode);
+    }
+    document.body.classList.toggle('mobile-mode', this.mobileMode);
+    if (this.el.mobileControls) {
+      const showMobile =
+        this.mobileMode &&
+        (this.state === 'playing' ||
+          this.state === 'vtol' ||
+          this.state === 'onfoot' ||
+          this.state === 'capsule' ||
+          this.state === 'rover');
+      this.el.mobileControls.classList.toggle('hidden', !showMobile);
+    }
 
     this.el.menuBest.textContent = this.bestScore.toLocaleString();
     this.el.best.textContent = this.bestScore.toLocaleString();
