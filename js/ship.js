@@ -1,11 +1,94 @@
 /* ============================================================
    SpaceShipZ — Realistic PBR Starfighter & Armored Cockpit
+   4 Selectable Ship Classes: Interceptor, Striker, Titan, Phantom
    ============================================================ */
 
+const SHIP_CLASSES = {
+  interceptor: {
+    id: 'interceptor',
+    name: 'VX-9 INTERCEPTOR',
+    role: 'BALANCED',
+    hull: '#cfd9e6',
+    trim: '#94a3b8',
+    accent: '#0284c7',
+    glow: 0x38bdf8,
+    speedMult: 1.0,
+    turnMult: 1.0,
+    boostCap: 100,
+    shields: 3,
+    weaponRate: 1.0,
+    wingSpan: 2.55,
+    wingScale: 1.0,
+    bodyScale: [1, 1, 1],
+    finStyle: 'twin',
+    canards: false,
+  },
+  striker: {
+    id: 'striker',
+    name: 'XR-4 STRIKER',
+    role: 'FAST SCOUT',
+    hull: '#d1fae5',
+    trim: '#6ee7b7',
+    accent: '#059669',
+    glow: 0x34d399,
+    speedMult: 1.24,
+    turnMult: 1.28,
+    boostCap: 120,
+    shields: 2,
+    weaponRate: 1.18,
+    wingSpan: 1.95,
+    wingScale: 0.78,
+    bodyScale: [0.84, 0.86, 1.16],
+    finStyle: 'single',
+    canards: true,
+  },
+  titan: {
+    id: 'titan',
+    name: 'TITAN HEAVY',
+    role: 'ARMORED',
+    hull: '#cbd5e1',
+    trim: '#94a3b8',
+    accent: '#d97706',
+    glow: 0xfb923c,
+    speedMult: 0.86,
+    turnMult: 0.82,
+    boostCap: 90,
+    shields: 5,
+    weaponRate: 0.9,
+    wingSpan: 2.85,
+    wingScale: 1.28,
+    bodyScale: [1.34, 1.24, 1.04],
+    finStyle: 'twin',
+    canards: false,
+    heavyPods: true,
+  },
+  phantom: {
+    id: 'phantom',
+    name: 'PHANTOM STEALTH',
+    role: 'STEALTH',
+    hull: '#334155',
+    trim: '#1e293b',
+    accent: '#7c3aed',
+    glow: 0xc084fc,
+    speedMult: 1.12,
+    turnMult: 1.14,
+    boostCap: 145,
+    shields: 3,
+    weaponRate: 1.06,
+    wingSpan: 3.15,
+    wingScale: 1.08,
+    bodyScale: [1.08, 0.74, 1.1],
+    finStyle: 'vtail',
+    canards: false,
+  },
+};
+
 class Spaceship {
-  constructor(scene, textures) {
+  constructor(scene, textures, shipClassId = 'interceptor') {
     this.scene = scene;
     this.textures = textures;
+    this.shipClassId = SHIP_CLASSES[shipClassId] ? shipClassId : 'interceptor';
+    this.spec = SHIP_CLASSES[this.shipClassId];
 
     // Root transform for the ship
     this.root = new THREE.Group();
@@ -55,9 +138,30 @@ class Spaceship {
     this.setFirstPersonVisibility(false);
   }
 
+  setShipClass(classId) {
+    const id = SHIP_CLASSES[classId] ? classId : 'interceptor';
+    if (id === this.shipClassId) return this.spec;
+    this.shipClassId = id;
+    this.spec = SHIP_CLASSES[id];
+
+    // Clear and rebuild exterior geometry cleanly for the new ship silhouette & colors
+    while (this.exteriorGroup.children.length > 0) {
+      this.exteriorGroup.remove(this.exteriorGroup.children[0]);
+    }
+    if (this.muzzleLight && this.muzzleLight.parent) {
+      this.root.remove(this.muzzleLight);
+    }
+    this._buildExterior();
+    this.setFirstPersonVisibility(this.cockpitPivot.visible);
+    return this.spec;
+  }
+
   _buildExterior() {
-    const hullMaps = this.textures.getHullMaps('#cfd9e6', '#94a3b8', '#0284c7');
-    const darkMaps = this.textures.getHullMaps('#222c3d', '#161f2e', '#38bdf8');
+    const spec = this.spec || SHIP_CLASSES.interceptor;
+    const glowHex = spec.glow || 0x38bdf8;
+    const glowCss = '#' + glowHex.toString(16).padStart(6, '0');
+    const hullMaps = this.textures.getHullMaps(spec.hull, spec.trim, spec.accent);
+    const darkMaps = this.textures.getHullMaps('#222c3d', '#161f2e', glowCss);
 
     const hullMat = new THREE.MeshStandardMaterial({
       map: hullMaps.map,
@@ -122,11 +226,30 @@ class Spaceship {
     radome.position.set(0, -0.02, -3.72);
     this.partGroups.nose.add(radome);
 
-    // Main fuselage body + chined side cowlings
-    const fuselageGeo = new THREE.BoxGeometry(1.18, 0.64, 2.55);
+    // Main fuselage body + chined side cowlings (scaled per ship class)
+    const [bx, by, bz] = spec.bodyScale || [1, 1, 1];
+    const fuselageGeo = new THREE.BoxGeometry(1.18 * bx, 0.64 * by, 2.55 * bz);
     const fuselage = new THREE.Mesh(fuselageGeo, hullMat);
     fuselage.position.set(0, 0, -0.08);
     this.exteriorGroup.add(fuselage);
+
+    // Optional forward canards for agile scout (XR-4 Striker)
+    if (spec.canards) {
+      const canardGeo = new THREE.BoxGeometry(1.6, 0.06, 0.55);
+      const canard = new THREE.Mesh(canardGeo, darkArmorMat);
+      canard.position.set(0, -0.02, -1.7);
+      this.partGroups.nose.add(canard);
+    }
+
+    // Optional heavy shoulder weapon pods (Titan Heavy)
+    if (spec.heavyPods) {
+      const podGeo = new THREE.BoxGeometry(0.55, 0.52, 2.1);
+      [-1.08, 1.08].forEach((px) => {
+        const pod = new THREE.Mesh(podGeo, darkArmorMat);
+        pod.position.set(px, 0.12, 0.15);
+        this.exteriorGroup.add(pod);
+      });
+    }
 
     // Side air/radiator intake housings
     const intakeGeo = new THREE.BoxGeometry(0.42, 0.44, 1.85);
@@ -156,12 +279,12 @@ class Spaceship {
     canopyArch.scale.set(0.98, 0.65, 1);
     this.exteriorGroup.add(canopyArch);
 
-    // Swept-back delta wings (left & right) with realistic aerospace bevel
+    // Swept-back delta wings (left & right) scaled per ship class
     const wingShape = new THREE.Shape();
-    wingShape.moveTo(0, -0.88);
-    wingShape.lineTo(2.55, 0.58);
-    wingShape.lineTo(2.38, 1.1);
-    wingShape.lineTo(0, 0.96);
+    wingShape.moveTo(0, -0.88 * spec.wingScale);
+    wingShape.lineTo(spec.wingSpan, 0.58 * spec.wingScale);
+    wingShape.lineTo(spec.wingSpan * 0.92, 1.1 * spec.wingScale);
+    wingShape.lineTo(0, 0.96 * spec.wingScale);
     wingShape.closePath();
 
     const wingExtrude = { depth: 0.1, bevelEnabled: true, bevelThickness: 0.03, bevelSize: 0.03, bevelSegments: 2 };
@@ -193,17 +316,34 @@ class Spaceship {
     edgeL.rotation.z = 0.07;
     this.partGroups.leftWing.add(edgeL);
 
-    // Twin canted vertical stabilizers (breakable: leftFin / rightFin)
-    const finGeo = new THREE.BoxGeometry(0.08, 0.85, 1.15);
-    const finR = new THREE.Mesh(finGeo, darkArmorMat);
-    finR.position.set(0.72, 0.44, 0.88);
-    finR.rotation.z = -0.42;
-    this.partGroups.rightFin.add(finR);
-
-    const finL = finR.clone();
-    finL.position.x = -0.72;
-    finL.rotation.z = 0.42;
-    this.partGroups.leftFin.add(finL);
+    // Vertical stabilizers (twin, single dorsal, or stealth V-tail)
+    const finGeo = new THREE.BoxGeometry(0.08, spec.finStyle === 'single' ? 1.08 : 0.85, 1.15);
+    if (spec.finStyle === 'single') {
+      const centerFin = new THREE.Mesh(finGeo, darkArmorMat);
+      centerFin.position.set(0, 0.62, 0.88);
+      this.partGroups.rightFin.add(centerFin);
+      const stub = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.25, 0.7), darkArmorMat);
+      stub.position.set(-0.62, 0.28, 0.85);
+      this.partGroups.leftFin.add(stub);
+    } else if (spec.finStyle === 'vtail') {
+      const finR = new THREE.Mesh(finGeo, darkArmorMat);
+      finR.position.set(0.92, 0.36, 0.96);
+      finR.rotation.z = -0.95;
+      this.partGroups.rightFin.add(finR);
+      const finL = finR.clone();
+      finL.position.x = -0.92;
+      finL.rotation.z = 0.95;
+      this.partGroups.leftFin.add(finL);
+    } else {
+      const finR = new THREE.Mesh(finGeo, darkArmorMat);
+      finR.position.set(0.72 * bx, 0.44 * by, 0.88);
+      finR.rotation.z = -0.42;
+      this.partGroups.rightFin.add(finR);
+      const finL = finR.clone();
+      finL.position.x = -0.72 * bx;
+      finL.rotation.z = 0.42;
+      this.partGroups.leftFin.add(finL);
+    }
 
     // Realistic aviation wingtip navigation beacons + soft glow halos
     const navGeo = new THREE.SphereGeometry(0.08, 8, 8);
@@ -279,7 +419,7 @@ class Spaceship {
     });
 
     this.flameOuterMat = new THREE.MeshBasicMaterial({
-      color: 0x38bdf8,
+      color: glowHex,
       transparent: true,
       opacity: 0.62,
       blending: THREE.AdditiveBlending,
@@ -294,7 +434,7 @@ class Spaceship {
       side: THREE.DoubleSide,
       depthWrite: false,
     });
-    this.nozzleGlowMat = new THREE.MeshBasicMaterial({ color: 0x7dd3fc });
+    this.nozzleGlowMat = new THREE.MeshBasicMaterial({ color: glowHex });
 
     this.flames = [];
     this.exhaustHalos = [];

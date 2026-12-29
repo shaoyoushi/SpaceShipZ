@@ -85,6 +85,9 @@ class SpaceShipZGame {
     this.cameraMode = localStorage.getItem('spaceshipz_camera') === 'first' ? 'first' : 'third';
     this.bestScore = parseInt(localStorage.getItem('spaceshipz_best') || '0', 10) || 0;
     this.difficulty = 'standard';
+    this.selectedShip = localStorage.getItem('spaceshipz_ship') || 'interceptor';
+    if (!SHIP_CLASSES[this.selectedShip]) this.selectedShip = 'interceptor';
+    this.roomRules = { difficulty: 'standard', pvp: false, bots: 3, speedMult: 1.0, public: true, hostName: '' };
     this.invertY = false;
     this.mouseSteer = false;
     const savedMobile = localStorage.getItem('spaceshipz_mobile');
@@ -218,6 +221,21 @@ class SpaceShipZGame {
       mpChatLog: document.getElementById('mp-chat-log'),
       mpChatInputRow: document.getElementById('mp-chat-input-row'),
       mpChatInput: document.getElementById('mp-chat-input'),
+      mpRulesBadge: document.getElementById('mp-rules-badge'),
+      shipCards: document.querySelectorAll('#ship-selector .ship-card'),
+      btnToggleCreateServer: document.getElementById('btn-toggle-create-server'),
+      btnToggleServerList: document.getElementById('btn-toggle-server-list'),
+      createServerPanel: document.getElementById('create-server-panel'),
+      serverListPanel: document.getElementById('server-list-panel'),
+      csRoomName: document.getElementById('cs-room-name'),
+      csDifficulty: document.getElementById('cs-difficulty'),
+      csBots: document.getElementById('cs-bots'),
+      csSpeed: document.getElementById('cs-speed'),
+      csPvp: document.getElementById('cs-pvp'),
+      csPublic: document.getElementById('cs-public'),
+      btnCreateServerGo: document.getElementById('btn-create-server-go'),
+      btnRefreshServers: document.getElementById('btn-refresh-servers'),
+      serverListItems: document.getElementById('server-list-items'),
 
       // Locator Bar & Tactical Map
       playerLocator: document.getElementById('player-locator'),
@@ -316,7 +334,9 @@ class SpaceShipZGame {
     this.audio = new SpaceAudio();
     this.env = new SpaceEnvironment(this.scene, this.textures);
     this.planets = new PlanetManager(this.scene, this.textures);
-    this.ship = new Spaceship(this.scene, this.textures);
+    this.ship = new Spaceship(this.scene, this.textures, this.selectedShip);
+    this.maxShields = this.ship.spec.shields;
+    this.shields = this.maxShields;
     this.obstacles = new ObstacleManager(this.scene, this.textures);
     this.combat = new CombatManager(this.scene, this.textures);
     this.astronaut = new Astronaut(this.textures);
@@ -342,13 +362,20 @@ class SpaceShipZGame {
         this._appendChatLine(name, text, colorHex);
       },
       onRemoteHit: (pos) => {
-        if (this.difficulty !== 'peaceful' && this.state === 'playing') {
+        if (this.roomRules && this.roomRules.pvp && this.state === 'playing') {
           this._handleHit(pos);
         }
+      },
+      onRules: (rules) => {
+        this._applyRoomRules(rules);
+      },
+      onRooms: (rooms) => {
+        this._renderServerList(rooms);
       },
     });
     this.el.mpNameInput.value = this.mp.myName;
     this.el.mpRoomInput.value = this.mp.room;
+    this._syncShipSelectorUI();
 
     // Block-targeting wireframe + aim ray for mining / building
     const bs = this.planets.blockSize;
@@ -609,9 +636,65 @@ class SpaceShipZGame {
     });
     this.el.btnMpJoin.addEventListener('click', () => {
       if (this.mp) {
-        this.mp.setProfile(this.el.mpNameInput.value, this.el.mpRoomInput.value);
+        this.mp.setProfile(this.el.mpNameInput.value, this.el.mpRoomInput.value, this.selectedShip);
       }
     });
+    this.el.shipCards.forEach((card) => {
+      card.addEventListener('click', () => {
+        const id = card.dataset.ship;
+        if (!SHIP_CLASSES[id]) return;
+        this.selectedShip = id;
+        localStorage.setItem('spaceshipz_ship', id);
+        const spec = this.ship.setShipClass(id);
+        this.maxShields = spec.shields;
+        this.shields = spec.shields;
+        this._syncShipSelectorUI();
+        if (this.mp) {
+          this.mp.shipClass = id;
+          this.mp.sendImmediate(this._buildMpLocalState());
+        }
+      });
+    });
+    if (this.el.btnToggleCreateServer) {
+      this.el.btnToggleCreateServer.addEventListener('click', () => {
+        const hidden = this.el.createServerPanel.classList.toggle('hidden');
+        if (!hidden && this.el.serverListPanel) this.el.serverListPanel.classList.add('hidden');
+      });
+    }
+    if (this.el.btnToggleServerList) {
+      this.el.btnToggleServerList.addEventListener('click', () => {
+        const hidden = this.el.serverListPanel.classList.toggle('hidden');
+        if (!hidden) {
+          if (this.el.createServerPanel) this.el.createServerPanel.classList.add('hidden');
+          if (this.mp) this.mp.requestRooms();
+        }
+      });
+    }
+    if (this.el.btnRefreshServers) {
+      this.el.btnRefreshServers.addEventListener('click', () => {
+        if (this.mp) this.mp.requestRooms();
+      });
+    }
+    if (this.el.btnCreateServerGo) {
+      this.el.btnCreateServerGo.addEventListener('click', () => {
+        const rawCode = (this.el.csRoomName.value || '').trim().toUpperCase().slice(0, 16);
+        const code = rawCode || `ROOM-${Math.floor(100 + Math.random() * 899)}`;
+        const rules = {
+          difficulty: this.el.csDifficulty.value || 'standard',
+          bots: Math.max(0, Math.min(6, parseInt(this.el.csBots.value, 10) || 0)),
+          speedMult: parseFloat(this.el.csSpeed.value) || 1.0,
+          pvp: !!this.el.csPvp.checked,
+          public: !!this.el.csPublic.checked,
+        };
+        this.el.mpRoomInput.value = code;
+        this.el.csRoomName.value = code;
+        this._applyRoomRules(rules);
+        if (this.mp) {
+          this.mp.setProfile(this.el.mpNameInput.value, code, this.selectedShip, rules);
+        }
+        this.el.createServerPanel.classList.add('hidden');
+      });
+    }
     if (this.el.btnMapZoom) {
       this.el.btnMapZoom.addEventListener('click', () => {
         this.cycleMapRange();
@@ -813,8 +896,73 @@ class SpaceShipZGame {
       m: this.state,
       b: !!this.boosting,
       bp: broken,
-      allowPvp: this.difficulty !== 'peaceful' && this.state === 'playing',
+      sc: this.selectedShip,
+      allowPvp: !!(this.roomRules && this.roomRules.pvp) && this.state === 'playing',
     };
+  }
+
+  _syncShipSelectorUI() {
+    if (!this.el.shipCards) return;
+    this.el.shipCards.forEach((card) => {
+      card.classList.toggle('selected', card.dataset.ship === this.selectedShip);
+    });
+  }
+
+  _applyRoomRules(rules) {
+    if (!rules || typeof rules !== 'object') return;
+    this.roomRules = { ...this.roomRules, ...rules };
+    if (rules.difficulty && ['peaceful', 'standard', 'ace'].includes(rules.difficulty)) {
+      this.difficulty = rules.difficulty;
+      this.el.diffButtons.forEach((b) => {
+        b.classList.toggle('active', b.dataset.diff === this.difficulty);
+      });
+    }
+    if (this.el.mpRulesBadge) {
+      const diffShort = this.roomRules.difficulty === 'peaceful' ? 'PEACE' : this.roomRules.difficulty === 'ace' ? 'ACE' : 'STD';
+      const pvpStr = this.roomRules.pvp ? ' · PVP' : '';
+      this.el.mpRulesBadge.textContent = `${diffShort} · ${this.roomRules.bots} BOTS · ${this.roomRules.speedMult}×${pvpStr}`;
+    }
+    if (this.state === 'playing') {
+      const spec = this.ship.spec || SHIP_CLASSES.interceptor;
+      this.baseSpeed = (this.difficulty === 'ace' ? 84 : 68) * spec.speedMult * (this.roomRules.speedMult || 1.0);
+    }
+  }
+
+  _renderServerList(rooms) {
+    const container = this.el.serverListItems;
+    if (!container) return;
+    container.innerHTML = '';
+    if (!Array.isArray(rooms) || rooms.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'server-empty';
+      empty.textContent = 'No public rooms yet — create your own!';
+      container.appendChild(empty);
+      return;
+    }
+    for (const r of rooms) {
+      const row = document.createElement('div');
+      row.className = 'server-row';
+      const rules = r.rules || {};
+      const title = document.createElement('strong');
+      title.textContent = r.room;
+      const meta = document.createElement('span');
+      meta.className = 'server-row-meta';
+      const d = (rules.difficulty || 'standard').toUpperCase();
+      meta.textContent = `${r.humans}P + ${r.bots}B · ${d}${rules.pvp ? ' · PVP' : ''} · ${rules.speedMult || 1}×`;
+      const joinBtn = document.createElement('button');
+      joinBtn.type = 'button';
+      joinBtn.className = 'map-btn';
+      joinBtn.textContent = 'JOIN';
+      joinBtn.addEventListener('click', () => {
+        this.el.mpRoomInput.value = r.room;
+        if (this.mp) this.mp.setProfile(this.el.mpNameInput.value, r.room, this.selectedShip);
+        this.el.serverListPanel.classList.add('hidden');
+      });
+      row.appendChild(title);
+      row.appendChild(meta);
+      row.appendChild(joinBtn);
+      container.appendChild(row);
+    }
   }
 
   setCameraMode(mode, showCallout = true) {
@@ -1057,14 +1205,16 @@ class SpaceShipZGame {
     this.multiplier = 1.0;
     this.multiplierTimer = 0;
     this.nearMisses = 0;
-    this.shields = this.difficulty === 'ace' ? 2 : this.maxShields;
-    this.boostEnergy = 100;
+    const spec = this.ship.setShipClass(this.selectedShip);
+    this.maxShields = spec.shields;
+    this.shields = this.difficulty === 'ace' ? Math.max(1, spec.shields - 1) : spec.shields;
+    this.boostEnergy = spec.boostCap || 100;
     this.boosting = false;
     this.weaponEnergy = 100;
     this.weaponOverheated = false;
     this.fireCooldown = 0;
     this.mouseFiring = false;
-    this.baseSpeed = this.difficulty === 'ace' ? 84 : 68;
+    this.baseSpeed = (this.difficulty === 'ace' ? 84 : 68) * spec.speedMult * ((this.roomRules && this.roomRules.speedMult) || 1.0);
     this.currentSpeed = this.baseSpeed;
     this.sectorIndex = 0;
     this.shakeIntensity = 0;

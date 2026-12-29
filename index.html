@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>SpaceShipZ — 3D Starfighter Flight</title>
-  <link rel="stylesheet" href="style.css?v=3" />
+  <link rel="stylesheet" href="style.css?v=4" />
 </head>
 <body>
   <!-- 3D WebGL Canvas Container -->
@@ -384,7 +384,46 @@
         </div>
       </div>
 
-      <!-- Online Multiplayer Callsign & Room -->
+      <!-- Select Starfighter Class -->
+      <div class="selector-section">
+        <div class="section-label">SELECT STARFIGHTER</div>
+        <div class="ship-cards" id="ship-selector" role="radiogroup" aria-label="Starfighter class">
+          <button type="button" class="ship-card selected" data-ship="interceptor">
+            <span class="ship-badge" style="color:#38bdf8">BALANCED</span>
+            <strong>VX-9 INTERCEPTOR</strong>
+            <div class="ship-bars">
+              <span>SPD <i style="width:72%;background:#38bdf8"></i></span>
+              <span>SHD <i style="width:60%;background:#38bdf8"></i></span>
+            </div>
+          </button>
+          <button type="button" class="ship-card" data-ship="striker">
+            <span class="ship-badge" style="color:#34d399">FAST SCOUT</span>
+            <strong>XR-4 STRIKER</strong>
+            <div class="ship-bars">
+              <span>SPD <i style="width:95%;background:#34d399"></i></span>
+              <span>SHD <i style="width:40%;background:#34d399"></i></span>
+            </div>
+          </button>
+          <button type="button" class="ship-card" data-ship="titan">
+            <span class="ship-badge" style="color:#fb923c">ARMORED</span>
+            <strong>TITAN HEAVY</strong>
+            <div class="ship-bars">
+              <span>SPD <i style="width:52%;background:#fb923c"></i></span>
+              <span>SHD <i style="width:100%;background:#fb923c"></i></span>
+            </div>
+          </button>
+          <button type="button" class="ship-card" data-ship="phantom">
+            <span class="ship-badge" style="color:#c084fc">STEALTH</span>
+            <strong>PHANTOM</strong>
+            <div class="ship-bars">
+              <span>SPD <i style="width:84%;background:#c084fc"></i></span>
+              <span>SHD <i style="width:65%;background:#c084fc"></i></span>
+            </div>
+          </button>
+        </div>
+      </div>
+
+      <!-- Online Multiplayer Callsign, Room & Custom Server Rules -->
       <div class="mp-menu-row">
         <div class="mp-field">
           <span class="section-label">CALLSIGN</span>
@@ -396,6 +435,73 @@
         </div>
         <button type="button" id="btn-mp-join" class="mp-join-btn">JOIN</button>
         <span id="mp-menu-status" class="mp-menu-status">CONNECTING...</span>
+      </div>
+
+      <div class="server-actions-row">
+        <button type="button" id="btn-toggle-create-server" class="server-sub-btn">+ CREATE SERVER</button>
+        <button type="button" id="btn-toggle-server-list" class="server-sub-btn">SERVER LIST</button>
+        <span id="mp-rules-badge" class="mp-rules-badge">STD · 3 BOTS · 1×</span>
+      </div>
+
+      <!-- Custom Server Rules Panel -->
+      <div id="create-server-panel" class="custom-server-panel hidden">
+        <div class="cs-grid">
+          <div class="mp-field">
+            <span class="section-label">SERVER CODE</span>
+            <input id="cs-room-name" type="text" maxlength="16" placeholder="MY-SQUAD" />
+          </div>
+          <div class="mp-field">
+            <span class="section-label">MODE</span>
+            <select id="cs-difficulty">
+              <option value="peaceful">Peaceful (No Enemies)</option>
+              <option value="standard" selected>Standard</option>
+              <option value="ace">Ace Pilot</option>
+            </select>
+          </div>
+          <div class="mp-field">
+            <span class="section-label">AI BOTS (0–6)</span>
+            <select id="cs-bots">
+              <option value="0">0 Bots</option>
+              <option value="1">1 Bot</option>
+              <option value="2">2 Bots</option>
+              <option value="3" selected>3 Bots</option>
+              <option value="4">4 Bots</option>
+              <option value="5">5 Bots</option>
+              <option value="6">6 Bots</option>
+            </select>
+          </div>
+          <div class="mp-field">
+            <span class="section-label">FLIGHT SPEED</span>
+            <select id="cs-speed">
+              <option value="0.75">0.75× Chill</option>
+              <option value="1" selected>1.0× Normal</option>
+              <option value="1.35">1.35× Fast</option>
+              <option value="1.75">1.75× Hyper</option>
+            </select>
+          </div>
+        </div>
+        <div class="cs-footer">
+          <label class="toggle-chip compact">
+            <input type="checkbox" id="cs-pvp" />
+            <span>PvP Damage ON</span>
+          </label>
+          <label class="toggle-chip compact">
+            <input type="checkbox" id="cs-public" checked />
+            <span>Public Listed</span>
+          </label>
+          <button type="button" id="btn-create-server-go" class="mp-join-btn host">HOST &amp; JOIN</button>
+        </div>
+      </div>
+
+      <!-- Live Public Server Browser -->
+      <div id="server-list-panel" class="custom-server-panel hidden">
+        <div class="server-list-head">
+          <span class="section-label">ACTIVE SERVERS</span>
+          <button type="button" id="btn-refresh-servers" class="map-btn">REFRESH</button>
+        </div>
+        <div id="server-list-items" class="server-list-items">
+          <div class="server-empty">Click REFRESH to load live rooms...</div>
+        </div>
       </div>
 
       <button id="btn-launch" class="primary-btn">
@@ -491,12 +597,12 @@
   <script src="js/audio.js"></script>
   <script src="js/environment.js"></script>
   <script src="js/planets.js?v=2"></script>
-  <script src="js/ship.js?v=2"></script>
+  <script src="js/ship.js?v=3"></script>
   <script src="js/vehicles.js?v=1"></script>
   <script src="js/astronaut.js"></script>
   <script src="js/obstacles.js"></script>
   <script src="js/combat.js?v=2"></script>
-  <script src="js/multiplayer.js?v=3"></script>
-  <script src="js/game.js?v=11"></script>
+  <script src="js/multiplayer.js?v=4"></script>
+  <script src="js/game.js?v=12"></script>
 </body>
 </html>

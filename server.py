@@ -28,13 +28,81 @@ WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 ROOMS = {}
 # Bot states per active room: room_id -> list[dict]
 ROOM_BOTS = {}
+# Custom rules per room: room_id -> dict
+ROOM_RULES = {}
 NEXT_ID = 1
 
+DEFAULT_RULES = {
+    "difficulty": "standard",  # "peaceful" | "standard" | "ace"
+    "pvp": False,
+    "bots": 3,
+    "speedMult": 1.0,
+    "public": True,
+    "hostName": "",
+}
+
 BOT_PROFILES = [
-    {"id": "bot-nova", "name": "BOT-NOVA", "color": 0x34D399, "orbitR": 165, "alt": 42, "speed": 0.16, "phase": 0.0},
-    {"id": "bot-viper", "name": "BOT-VIPER", "color": 0xFB7185, "orbitR": 215, "alt": -18, "speed": -0.13, "phase": 2.1},
-    {"id": "bot-orion", "name": "BOT-ORION", "color": 0xFBBF24, "orbitR": 135, "alt": 85, "speed": 0.19, "phase": 4.2},
+    {"id": "bot-nova", "name": "BOT-NOVA", "color": 0x34D399, "orbitR": 165, "alt": 42, "speed": 0.16, "phase": 0.0, "ship": "striker"},
+    {"id": "bot-viper", "name": "BOT-VIPER", "color": 0xFB7185, "orbitR": 215, "alt": -18, "speed": -0.13, "phase": 2.1, "ship": "phantom"},
+    {"id": "bot-orion", "name": "BOT-ORION", "color": 0xFBBF24, "orbitR": 135, "alt": 85, "speed": 0.19, "phase": 4.2, "ship": "titan"},
+    {"id": "bot-echo", "name": "BOT-ECHO", "color": 0x38BDF8, "orbitR": 250, "alt": 60, "speed": 0.14, "phase": 1.1, "ship": "interceptor"},
+    {"id": "bot-lyra", "name": "BOT-LYRA", "color": 0xA78BFA, "orbitR": 190, "alt": -48, "speed": -0.17, "phase": 3.4, "ship": "phantom"},
+    {"id": "bot-apex", "name": "BOT-APEX", "color": 0xF97316, "orbitR": 275, "alt": 12, "speed": 0.12, "phase": 5.3, "ship": "titan"},
 ]
+
+VALID_SHIPS = {"interceptor", "striker", "titan", "phantom"}
+VALID_DIFFS = {"peaceful", "standard", "ace"}
+VALID_SPEEDS = (0.75, 1.0, 1.35, 1.75)
+
+
+def sanitize_rules(raw, fallback=None):
+    base = dict(fallback or DEFAULT_RULES)
+    if not isinstance(raw, dict):
+        return base
+    diff = str(raw.get("difficulty", base["difficulty"])).lower()
+    if diff in VALID_DIFFS:
+        base["difficulty"] = diff
+    if "pvp" in raw:
+        base["pvp"] = bool(raw["pvp"])
+    if "bots" in raw:
+        try:
+            base["bots"] = max(0, min(6, int(raw["bots"])))
+        except Exception:
+            pass
+    if "speedMult" in raw:
+        try:
+            sm = float(raw["speedMult"])
+            if math.isfinite(sm):
+                base["speedMult"] = min(VALID_SPEEDS, key=lambda x: abs(x - sm))
+        except Exception:
+            pass
+    if "public" in raw:
+        base["public"] = bool(raw["public"])
+    if "hostName" in raw:
+        base["hostName"] = str(raw["hostName"]).strip()[:18]
+    return base
+
+
+def get_room_rules(room_id: str):
+    if room_id not in ROOM_RULES:
+        ROOM_RULES[room_id] = dict(DEFAULT_RULES)
+    return ROOM_RULES[room_id]
+
+
+def get_public_rooms_list():
+    out = []
+    for rid, room in list(ROOMS.items()):
+        rules = get_room_rules(rid)
+        if not rules.get("public", True):
+            continue
+        out.append({
+            "room": rid,
+            "humans": len(room),
+            "bots": len(ROOM_BOTS.get(rid, [])),
+            "rules": rules,
+        })
+    out.sort(key=lambda r: (-r["humans"], r["room"]))
+    return out
 
 BOT_CHAT_LINES = [
     "Scanning Aether Prime orbit.",
@@ -145,14 +213,21 @@ async def broadcast(room_id: str, obj: dict, exclude_id: str = None):
 
 
 def ensure_room_bots(room_id: str):
-    if room_id in ROOM_BOTS:
-        return ROOM_BOTS[room_id]
-    bots = []
-    for prof in BOT_PROFILES:
+    rules = get_room_rules(room_id)
+    target_count = max(0, min(len(BOT_PROFILES), int(rules.get("bots", 3))))
+    bots = ROOM_BOTS.get(room_id)
+    if bots is None:
+        bots = []
+        ROOM_BOTS[room_id] = bots
+    while len(bots) > target_count:
+        bots.pop()
+    while len(bots) < target_count:
+        prof = BOT_PROFILES[len(bots)]
         bots.append({
             "id": f"{room_id}-{prof['id']}",
             "name": prof["name"],
             "color": prof["color"],
+            "ship": prof.get("ship", "interceptor"),
             "isBot": True,
             "orbitR": prof["orbitR"],
             "alt": prof["alt"],
@@ -162,7 +237,6 @@ def ensure_room_bots(room_id: str):
             "chatTimer": random.uniform(18.0, 42.0),
             "state": None,
         })
-    ROOM_BOTS[room_id] = bots
     return bots
 
 
@@ -213,6 +287,7 @@ def compute_bot_state(bot: dict, t: float):
         "m": "playing",
         "b": boosting,
         "bp": [],
+        "sc": bot.get("ship", "interceptor"),
         "isBot": True,
     }
     bot["state"] = st
@@ -335,12 +410,13 @@ async def handle_websocket(reader: asyncio.StreamReader, writer: asyncio.StreamW
         "id": client_id,
         "name": name,
         "color": color,
+        "ship": "interceptor",
         "writer": writer,
         "last_state": None,
         "last_seen": time.monotonic(),
     }
 
-    def join_room(new_room: str):
+    def join_room(new_room: str, incoming_rules=None):
         nonlocal room_id
         new_room = (new_room or "GLOBAL").strip().upper()[:16] or "GLOBAL"
         old_room = ROOMS.get(room_id)
@@ -349,7 +425,15 @@ async def handle_websocket(reader: asyncio.StreamReader, writer: asyncio.StreamW
             if not old_room:
                 ROOMS.pop(room_id, None)
                 ROOM_BOTS.pop(room_id, None)
+                ROOM_RULES.pop(room_id, None)
         room_id = new_room
+        is_new = room_id not in ROOMS
+        if is_new and isinstance(incoming_rules, dict):
+            r = sanitize_rules(incoming_rules, DEFAULT_RULES)
+            r["hostName"] = client["name"]
+            ROOM_RULES[room_id] = r
+        elif room_id not in ROOM_RULES:
+            ROOM_RULES[room_id] = dict(DEFAULT_RULES)
         ROOMS.setdefault(room_id, {})[client_id] = client
         ensure_room_bots(room_id)
 
@@ -363,6 +447,7 @@ async def handle_websocket(reader: asyncio.StreamReader, writer: asyncio.StreamW
             "room": room_id,
             "name": name,
             "color": color,
+            "rules": get_room_rules(room_id),
             "players": [p for p in get_room_roster(room_id) if p["id"] != client_id],
         },
     )
@@ -395,10 +480,18 @@ async def handle_websocket(reader: asyncio.StreamReader, writer: asyncio.StreamW
                 old_room_id = room_id
                 new_name = str(msg.get("name", name)).strip()[:18] or name
                 new_room = str(msg.get("room", room_id)).strip().upper()[:16] or "GLOBAL"
+                new_ship = str(msg.get("ship", client["ship"])).lower()
+                if new_ship in VALID_SHIPS:
+                    client["ship"] = new_ship
                 client["name"] = new_name
                 if new_room != old_room_id:
                     await broadcast(old_room_id, {"type": "leave", "id": client_id, "name": new_name}, exclude_id=client_id)
-                    join_room(new_room)
+                    join_room(new_room, msg.get("rules"))
+                elif isinstance(msg.get("rules"), dict):
+                    ROOM_RULES[room_id] = sanitize_rules(msg.get("rules"), get_room_rules(room_id))
+                    ROOM_RULES[room_id]["hostName"] = client["name"]
+                    ensure_room_bots(room_id)
+                    await broadcast(room_id, {"type": "rules", "rules": ROOM_RULES[room_id]})
                 await send_json(
                     writer,
                     {
@@ -407,18 +500,46 @@ async def handle_websocket(reader: asyncio.StreamReader, writer: asyncio.StreamW
                         "room": room_id,
                         "name": client["name"],
                         "color": color,
+                        "rules": get_room_rules(room_id),
                         "players": [p for p in get_room_roster(room_id) if p["id"] != client_id],
                     },
                 )
                 await broadcast(
                     room_id,
-                    {"type": "join", "id": client_id, "name": client["name"], "color": color},
+                    {"type": "join", "id": client_id, "name": client["name"], "color": color, "ship": client["ship"]},
                     exclude_id=client_id,
                 )
+            elif mtype == "set_rules":
+                old_bots = {b["id"]: b for b in ROOM_BOTS.get(room_id, [])}
+                updated = sanitize_rules(msg.get("rules"), get_room_rules(room_id))
+                updated["hostName"] = client["name"]
+                ROOM_RULES[room_id] = updated
+                new_bots = ensure_room_bots(room_id)
+                new_bot_ids = {b["id"] for b in new_bots}
+                for bid, b in old_bots.items():
+                    if bid not in new_bot_ids:
+                        await broadcast(room_id, {"type": "leave", "id": bid, "name": b["name"]})
+                await broadcast(room_id, {"type": "rules", "rules": updated})
+                await broadcast(
+                    room_id,
+                    {
+                        "type": "chat",
+                        "id": "system",
+                        "name": "SERVER",
+                        "color": 0x38BDF8,
+                        "text": f"{client['name']} updated rules: {updated['difficulty'].upper()}, PvP {'ON' if updated['pvp'] else 'OFF'}, {updated['bots']} bots, {updated['speedMult']}x speed",
+                    },
+                )
+            elif mtype == "list_rooms":
+                await send_json(writer, {"type": "rooms", "rooms": get_public_rooms_list()})
             elif mtype == "state":
                 bp = msg.get("bp", [])
                 if not isinstance(bp, list):
                     bp = []
+                sc = str(msg.get("sc", client["ship"])).lower()
+                if sc not in VALID_SHIPS:
+                    sc = "interceptor"
+                client["ship"] = sc
                 st = {
                     "p": sanitize_num_list(msg.get("p"), 3, [0, 0, 0]),
                     "q": sanitize_num_list(msg.get("q"), 4, [0, 0, 0, 1]),
@@ -426,6 +547,7 @@ async def handle_websocket(reader: asyncio.StreamReader, writer: asyncio.StreamW
                     "m": str(msg.get("m", "playing"))[:16],
                     "b": bool(msg.get("b", False)),
                     "bp": [str(k)[:16] for k in bp[:6]],
+                    "sc": sc,
                 }
                 client["last_state"] = st
                 await broadcast(
@@ -476,6 +598,7 @@ async def handle_websocket(reader: asyncio.StreamReader, writer: asyncio.StreamW
             if not room:
                 ROOMS.pop(room_id, None)
                 ROOM_BOTS.pop(room_id, None)
+                ROOM_RULES.pop(room_id, None)
         await broadcast(room_id, {"type": "leave", "id": client_id, "name": client["name"]}, exclude_id=client_id)
         try:
             writer.close()
@@ -525,6 +648,17 @@ async def handle_http(reader: asyncio.StreamReader, writer: asyncio.StreamWriter
 
     if method not in ("GET", "HEAD"):
         writer.write(b"HTTP/1.1 405 Method Not Allowed\r\nContent-Length: 0\r\n\r\n")
+        await writer.drain()
+        writer.close()
+        return
+
+    if path == "/api/rooms":
+        body = json.dumps({"rooms": get_public_rooms_list()}).encode("utf-8")
+        writer.write(
+            b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nCache-Control: no-store\r\n"
+            + f"Content-Length: {len(body)}\r\nConnection: close\r\n\r\n".encode("ascii")
+            + body
+        )
         await writer.drain()
         writer.close()
         return

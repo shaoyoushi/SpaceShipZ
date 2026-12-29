@@ -16,6 +16,9 @@ class MultiplayerManager {
     this.myId = null;
     this.myName = localStorage.getItem('spaceshipz_callsign') || `PILOT-${Math.floor(100 + Math.random() * 899)}`;
     this.room = (localStorage.getItem('spaceshipz_room') || 'GLOBAL').toUpperCase();
+    this.shipClass = localStorage.getItem('spaceshipz_ship') || 'interceptor';
+    this.roomRules = { difficulty: 'standard', pvp: false, bots: 3, speedMult: 1.0, public: true, hostName: '' };
+    this.roomsList = [];
 
     this.remotePlayers = new Map(); // id -> entry
     this.remoteBolts = [];
@@ -83,7 +86,7 @@ class MultiplayerManager {
       this.reconnectDelay = 2.0;
       this._clearLocalBots();
       try {
-        ws.send(JSON.stringify({ type: 'join', name: this.myName, room: this.room }));
+        ws.send(JSON.stringify({ type: 'join', name: this.myName, room: this.room, ship: this.shipClass }));
       } catch (e) {}
       this._notifyStatus('ONLINE', this.remotePlayers.size + 1);
     });
@@ -136,18 +139,59 @@ class MultiplayerManager {
     }
   }
 
-  setProfile(name, room) {
+  setProfile(name, room, shipClass = null, rules = null) {
     this.myName = (name || '').trim().slice(0, 18) || this.myName;
     this.room = (room || '').trim().toUpperCase().slice(0, 16) || 'GLOBAL';
+    if (shipClass) {
+      this.shipClass = shipClass;
+      localStorage.setItem('spaceshipz_ship', shipClass);
+    }
     localStorage.setItem('spaceshipz_callsign', this.myName);
     localStorage.setItem('spaceshipz_room', this.room);
     if (this.connected && this.ws && this.ws.readyState === WebSocket.OPEN) {
       this._clearAllRemote();
-      this.ws.send(JSON.stringify({ type: 'join', name: this.myName, room: this.room }));
+      const payload = { type: 'join', name: this.myName, room: this.room, ship: this.shipClass };
+      if (rules && typeof rules === 'object') payload.rules = rules;
+      this.ws.send(JSON.stringify(payload));
     } else {
+      if (rules && typeof rules === 'object') {
+        this.roomRules = { ...this.roomRules, ...rules, hostName: this.myName };
+        if (this.callbacks.onRules) this.callbacks.onRules(this.roomRules);
+      }
       this.reconnectDelay = 2.0;
       this.connect();
     }
+  }
+
+  updateRoomRules(rules) {
+    if (!rules || typeof rules !== 'object') return;
+    this.roomRules = { ...this.roomRules, ...rules };
+    if (this.connected && this.ws && this.ws.readyState === WebSocket.OPEN) {
+      try {
+        this.ws.send(JSON.stringify({ type: 'set_rules', rules: this.roomRules }));
+      } catch (e) {}
+    } else if (this.callbacks.onRules) {
+      this.callbacks.onRules(this.roomRules);
+    }
+  }
+
+  requestRooms() {
+    if (this.connected && this.ws && this.ws.readyState === WebSocket.OPEN) {
+      try {
+        this.ws.send(JSON.stringify({ type: 'list_rooms' }));
+        return;
+      } catch (e) {}
+    }
+    // HTTP fallback for instant browser list
+    fetch('/api/rooms')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (data && Array.isArray(data.rooms)) {
+          this.roomsList = data.rooms;
+          if (this.callbacks.onRooms) this.callbacks.onRooms(data.rooms);
+        }
+      })
+      .catch(() => {});
   }
 
   sendChat(text) {
@@ -468,6 +512,7 @@ class MultiplayerManager {
     entry.mode = newMode;
     entry.boosting = !!st.b;
     entry.brokenParts = Array.isArray(st.bp) ? st.bp : [];
+    entry.shipClass = typeof st.sc === 'string' ? st.sc : entry.shipClass || 'interceptor';
     entry.lastSeen = performance.now();
 
     // Update floating nametag suffix when landing/landed/on-foot/in-vehicle so players never look "stuck"
@@ -545,6 +590,10 @@ class MultiplayerManager {
       this.myId = msg.id;
       this.room = msg.room;
       this._clearAllRemote();
+      if (msg.rules && typeof msg.rules === 'object') {
+        this.roomRules = msg.rules;
+        if (this.callbacks.onRules) this.callbacks.onRules(msg.rules);
+      }
       if (Array.isArray(msg.players)) {
         for (const p of msg.players) {
           const entry = this._ensureRemotePlayer(p.id, p.name, p.color, !!p.isBot);
@@ -552,6 +601,14 @@ class MultiplayerManager {
         }
       }
       this._notifyStatus('ONLINE', this.remotePlayers.size + 1);
+    } else if (msg.type === 'rules') {
+      if (msg.rules && typeof msg.rules === 'object') {
+        this.roomRules = msg.rules;
+        if (this.callbacks.onRules) this.callbacks.onRules(msg.rules);
+      }
+    } else if (msg.type === 'rooms') {
+      this.roomsList = Array.isArray(msg.rooms) ? msg.rooms : [];
+      if (this.callbacks.onRooms) this.callbacks.onRooms(this.roomsList);
     } else if (msg.type === 'join') {
       this._ensureRemotePlayer(msg.id, msg.name, msg.color, !!msg.isBot);
       if (this.callbacks.onChat) this.callbacks.onChat('SYSTEM', `${msg.name} joined ${this.room}`, 0x34d399);
@@ -679,6 +736,11 @@ class MultiplayerManager {
       entry.visual.pod.visible = isPod;
 
       if (entry.visual.ship.visible) {
+        // Subtle silhouette scaling per remote ship class (striker / titan / phantom / interceptor)
+        if (entry.shipClass === 'striker') entry.visual.ship.scale.set(0.84, 0.86, 1.18);
+        else if (entry.shipClass === 'titan') entry.visual.ship.scale.set(1.28, 1.22, 1.06);
+        else if (entry.shipClass === 'phantom') entry.visual.ship.scale.set(1.24, 0.72, 1.08);
+        else entry.visual.ship.scale.set(1, 1, 1);
         for (const [k, mesh] of Object.entries(entry.visual.parts)) {
           mesh.visible = !entry.brokenParts.includes(k);
         }
