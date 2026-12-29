@@ -152,6 +152,15 @@ class PlanetManager {
       metalness: 0.05,
       flatShading: true,
     });
+    this.carveGeo = new THREE.CircleGeometry(1.15, 14);
+    this.carveGeo.rotateX(-Math.PI / 2);
+    this.carveMat = new THREE.MeshStandardMaterial({
+      color: 0x26211c,
+      roughness: 0.98,
+      metalness: 0.02,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+    });
   }
 
   _elev(x, y, z, s) {
@@ -163,7 +172,7 @@ class PlanetManager {
   _getEdits(id) {
     let ed = this.edits.get(id);
     if (!ed) {
-      ed = { hp: {}, boulders: [], bouldersSeeded: false, build: null, blocks: new Set() };
+      ed = { hp: {}, carves: [], build: null, blocks: new Set() };
       this.edits.set(id, ed);
     }
     return ed;
@@ -726,10 +735,12 @@ class PlanetManager {
 
   _restoreEdits(planet) {
     const ed = this._getEdits(planet.id);
-    // Mined-out boulders & saved rock
-    ed.boulders.forEach((b, idx) => {
-      this._addBoulder(planet, new THREE.Vector3().fromArray(b.n), b.size, ed.hp['b' + idx] !== undefined ? ed.hp['b' + idx] : 2, 'b' + idx);
-    });
+    // Restore mined excavation craters on the planet surface
+    if (Array.isArray(ed.carves)) {
+      for (const c of ed.carves) {
+        this._spawnCarveMesh(planet, new THREE.Vector3().fromArray(c.n), c.depth);
+      }
+    }
     // Placed stone blocks
     if (ed.build) {
       this._applyBuildFrame(planet, ed.build);
@@ -740,65 +751,57 @@ class PlanetManager {
     }
   }
 
-  _addBoulder(planet, nLocal, size, hp, edKey) {
-    if (hp <= 0) return null;
+  _spawnCarveMesh(planet, nLocal, depth) {
     const n = nLocal.clone().normalize();
     const elev = this._elev(n.x, n.y, n.z, planet.terrainSeedVal);
-    if (planet.seaRadius && elev < 0.9996) return null;
-    const group = new THREE.Group();
-    const mesh = new THREE.Mesh(this.boulderGeo, this.boulderMat);
-    mesh.scale.set(size * 1.1, size * 0.8, size);
-    mesh.position.y = size * 0.3;
-    mesh.rotation.y = (n.x * 977.1 + n.z * 331.7) % 6.28;
-    group.add(mesh);
-    group.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), n);
-    group.position.copy(n).multiplyScalar(elev);
-    const rec = {
-      edKey,
-      kind: 'boulder',
-      group,
-      n,
-      w: size * 1.2,
-      h: size * 0.9,
-      hp,
-      maxHp: 2,
-      yield: 2,
-      alive: true,
-    };
-    group.userData.rec = rec;
-    group.scale.setScalar((1 / planet.radius) * (hp < 2 ? 0.7 : 1));
-    planet.body.add(group);
-    planet.features.push(rec);
-    return rec;
+    const mesh = new THREE.Mesh(this.carveGeo, this.carveMat);
+    const scale = (0.75 + Math.min(1.5, depth) * 0.45) / planet.radius;
+    mesh.scale.setScalar(scale);
+    mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), n);
+    mesh.position.copy(n).multiplyScalar(elev + 0.04 / planet.radius);
+    planet.body.add(mesh);
+    return mesh;
   }
 
-  // Scatter minable boulders around a landing/EVA site (persisted per planet)
-  seedBoulders(planet, worldPos) {
-    const ed = this._getEdits(planet.id);
-    if (ed.bouldersSeeded) return;
-    ed.bouldersSeeded = true;
+  // Mine directly into the planet surface terrain, carving a shallow pit and returning materials
+  mineTerrain(planet, worldPoint) {
     this._ensureMatrices(planet);
-    const nL = planet.body.worldToLocal(worldPos.clone()).normalize();
-    const t1 = new THREE.Vector3().crossVectors(nL, new THREE.Vector3(0, 1, 0));
-    if (t1.lengthSq() < 0.01) t1.crossVectors(nL, new THREE.Vector3(1, 0, 0));
-    t1.normalize();
-    const t2 = new THREE.Vector3().crossVectors(nL, t1).normalize();
-    for (let i = 0; i < 30; i++) {
-      const ang = Math.random() * Math.PI * 2;
-      const dist = 9 + Math.random() * 75;
-      const n = nL
-        .clone()
-        .addScaledVector(t1, (Math.cos(ang) * dist) / planet.radius)
-        .addScaledVector(t2, (Math.sin(ang) * dist) / planet.radius)
-        .normalize();
-      const size = 0.9 + Math.random() * 1.4;
-      const idx = ed.boulders.length;
-      const rec = this._addBoulder(planet, n, size, 2, 'b' + idx);
-      if (rec) {
-        ed.boulders.push({ n: n.toArray(), size });
+    const n = planet.body.worldToLocal(worldPoint.clone()).normalize();
+    const ed = this._getEdits(planet.id);
+    const maxDepth = 1.65;
+    const minCos = Math.cos(Math.min(1.0, 2.1 / planet.radius));
+
+    let existing = null;
+    for (const c of ed.carves) {
+      const dot = n.x * c.n[0] + n.y * c.n[1] + n.z * c.n[2];
+      if (dot > minCos) {
+        existing = c;
+        break;
       }
     }
+
+    if (existing) {
+      if (existing.depth >= maxDepth) {
+        return { mined: false, yield: 0, depleted: true };
+      }
+      existing.depth = Math.min(maxDepth, existing.depth + 0.55);
+      if (existing.mesh) {
+        const s = (0.75 + existing.depth * 0.45) / planet.radius;
+        existing.mesh.scale.setScalar(s);
+      } else {
+        existing.mesh = this._spawnCarveMesh(planet, new THREE.Vector3().fromArray(existing.n), existing.depth);
+      }
+      return { mined: true, yield: 1, depleted: existing.depth >= maxDepth };
+    }
+
+    const rec = { n: n.toArray(), depth: 0.55, mesh: null };
+    rec.mesh = this._spawnCarveMesh(planet, n, rec.depth);
+    ed.carves.push(rec);
+    return { mined: true, yield: 1, depleted: false };
   }
+
+  // Surface stone boulders are disabled: players must mine the planet terrain or mountains for materials
+  seedBoulders() {}
 
   _ensureMatrices(planet) {
     if (planet._mwFrame !== this.frameId) {
@@ -938,13 +941,33 @@ class PlanetManager {
     return true;
   }
 
+  // Depth carved into planet terrain by mining (in world meters)
+  _carveDepthAt(planet, v) {
+    const ed = this.edits.get(planet.id);
+    if (!ed || !ed.carves || ed.carves.length === 0) return 0;
+    const R = 1.9;
+    const cosR = Math.cos(Math.min(1.0, R / planet.radius));
+    let best = 0;
+    for (let i = 0; i < ed.carves.length; i++) {
+      const c = ed.carves[i];
+      const dot = v.x * c.n[0] + v.y * c.n[1] + v.z * c.n[2];
+      if (dot < cosR) continue;
+      const d = Math.acos(Math.min(1, dot)) * planet.radius;
+      if (d >= R) continue;
+      const h = c.depth * (1 - d / R);
+      if (h > best) best = h;
+    }
+    return best;
+  }
+
   // Radius of the ground beneath a world-space point.
-  // solidOnly: ignore the liquid surface (water/lava). includeFeatures: add mountain & boulder colliders.
+  // solidOnly: ignore the liquid surface (water/lava). includeFeatures: add mountain colliders.
   groundRadiusAt(planet, worldPos, solidOnly = false, includeFeatures = true) {
     this._ensureMatrices(planet);
     const v = planet.body.worldToLocal(this._tmpGround.copy(worldPos));
     v.normalize();
     let r = planet.radius * this._elev(v.x, v.y, v.z, planet.terrainSeedVal);
+    r -= this._carveDepthAt(planet, v);
     if (includeFeatures) r += this._featureHeight(planet, v);
     if (!solidOnly && planet.seaRadius) r = Math.max(r, planet.seaRadius);
     return r;

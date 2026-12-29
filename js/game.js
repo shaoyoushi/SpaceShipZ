@@ -36,7 +36,7 @@ class SpaceShipZGame {
     this.footInLiquid = false;
     this.footHealth = 100;
     this.footBurnCd = 0;
-    this.footStone = 6;
+    this.footStone = 0;
     this.footMineCd = 0;
     this.footPlaceCd = 0;
     this.footHintCd = 0;
@@ -1657,7 +1657,7 @@ class SpaceShipZGame {
   _resetFootState() {
     this._clearSamples();
     this._hideVehicles();
-    this.footStone = 6;
+    this.footStone = 0;
     this.footHealth = 100;
     this.footInLiquid = false;
     this.footMineHeld = false;
@@ -2119,20 +2119,20 @@ class SpaceShipZGame {
         mode = 'mine';
         this._boxAtCell(planet, T.cell, 0xfb923c);
       } else if (T.type === 'feature') {
-        label = T.rec.kind === 'boulder' ? 'BOULDER · LMB MINE' : 'MOUNTAIN ROCK · LMB MINE';
+        label = 'MOUNTAIN ROCK · LMB MINE';
         mode = 'mine';
       } else if (T.type === 'liquid') {
         label = (planet.biome === 'volcanic' ? 'MOLTEN LAVA' : 'WATER') + ' · RMB PLACE STONE (BRIDGE)';
         mode = 'place';
       } else {
-        label = 'TERRAIN · RMB PLACE STONE';
-        mode = 'place';
+        label = 'PLANET TERRAIN · LMB MINE / RMB PLACE';
+        mode = this.footStone > 0 ? 'place' : 'mine';
       }
       if (T.type !== 'block' && T.placeCell && this.footStone > 0) {
         this._boxAtCell(planet, T.placeCell, 0x34d399);
       }
     }
-    this.el.evaTarget.textContent = label || 'AIM AT ROCK TO MINE · STONE: ' + this.footStone;
+    this.el.evaTarget.textContent = label || 'AIM AT PLANET TO MINE · MATERIALS: ' + this.footStone;
     this.el.evaCross.classList.toggle('mine', mode === 'mine');
     this.el.evaCross.classList.toggle('place', mode === 'place');
 
@@ -2156,7 +2156,7 @@ class SpaceShipZGame {
       this.audio.playMine();
       this._spawnBurst(T.point, 0xa8a29e, 8, 7, false);
       if (r.destroyed) {
-        this.showCallout(`${r.kind === 'boulder' ? 'BOULDER' : 'MOUNTAIN'} MINED OUT · +${r.yield} STONE`, 'amber');
+        this.showCallout(`MOUNTAIN MINED OUT · +${r.yield} STONE`, 'amber');
       }
     } else if (T.type === 'block') {
       if (P.removeBlock(planet, T.cell[0], T.cell[1], T.cell[2])) {
@@ -2164,8 +2164,22 @@ class SpaceShipZGame {
         this.audio.playMine();
         this._spawnBurst(T.point, 0xa8a29e, 6, 6, false);
       }
+    } else if (T.type === 'ground') {
+      const r = P.mineTerrain(planet, T.point);
+      if (r.mined) {
+        this.footStone += r.yield;
+        this.audio.playMine();
+        this._spawnBurst(T.point, planet.atmoColor || 0xa8a29e, 7, 6, false);
+        if (r.depleted && this.footHintCd <= 0) {
+          this.showCallout('EXCAVATION DEEP · MOVE TO NEW GROUND', 'amber');
+          this.footHintCd = 2.0;
+        }
+      } else if (this.footHintCd <= 0) {
+        this.showCallout('SPOT DEPLETED · MINE NEARBY TERRAIN', 'amber');
+        this.footHintCd = 2.0;
+      }
     } else if (this.footHintCd <= 0) {
-      this.showCallout('MINE BOULDERS, MOUNTAINS & PLACED STONE', 'amber');
+      this.showCallout('MINE PLANET TERRAIN OR MOUNTAINS (LMB / F)', 'amber');
       this.footHintCd = 3;
     }
   }
@@ -2174,7 +2188,7 @@ class SpaceShipZGame {
     const P = this.planets;
     if (this.footStone <= 0) {
       if (this.footHintCd <= 0) {
-        this.showCallout('NO STONE · MINE ROCKS FIRST (LMB / F)', 'amber');
+        this.showCallout('NO MATERIALS · MINE PLANET FIRST (LMB / F)', 'amber');
         this.footHintCd = 2;
       }
       return;
