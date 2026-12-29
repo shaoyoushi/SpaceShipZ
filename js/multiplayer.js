@@ -325,6 +325,55 @@ class MultiplayerManager {
       flames.push(f);
     });
 
+    // Retractable landing gear skids (visible when remote ship is in VTOL, takeoff, or landed)
+    const landingGear = new THREE.Group();
+    const strutGeo = new THREE.CylinderGeometry(0.04, 0.05, 0.7, 6);
+    const padGeo = new THREE.BoxGeometry(0.26, 0.08, 0.8);
+    [
+      [-0.75, -0.58, -0.6],
+      [0.75, -0.58, -0.6],
+      [-0.65, -0.58, 0.9],
+      [0.65, -0.58, 0.9],
+    ].forEach(([lx, ly, lz]) => {
+      const strut = new THREE.Mesh(strutGeo, darkMat);
+      strut.position.set(lx, ly + 0.28, lz);
+      landingGear.add(strut);
+      const pad = new THREE.Mesh(padGeo, darkMat);
+      pad.position.set(lx, ly - 0.06, lz);
+      landingGear.add(pad);
+    });
+    landingGear.visible = false;
+    ship.add(landingGear);
+
+    // 4 Ventral VTOL hover/landing jets (visible when remote ship is descending/taking off)
+    const vtolJets = new THREE.Group();
+    const vtolConeGeo = new THREE.ConeGeometry(0.18, 1.75, 8, 1, true);
+    vtolConeGeo.rotateX(Math.PI);
+    vtolConeGeo.translate(0, -0.88, 0);
+    const vtolMat = new THREE.MeshBasicMaterial({
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0.72,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    disposables.push(vtolMat);
+    const vtolPlumes = [];
+    [
+      [-1.0, -0.22, -0.4],
+      [1.0, -0.22, -0.4],
+      [-0.8, -0.22, 0.7],
+      [0.8, -0.22, 0.7],
+    ].forEach(([vx, vy, vz]) => {
+      const jet = new THREE.Mesh(vtolConeGeo, vtolMat);
+      jet.position.set(vx, vy, vz);
+      vtolJets.add(jet);
+      vtolPlumes.push(jet);
+    });
+    vtolJets.visible = false;
+    ship.add(vtolJets);
+
     root.add(ship);
 
     const astro = new THREE.Group();
@@ -351,6 +400,9 @@ class MultiplayerManager {
       parts: { leftWing, rightWing, leftFin, rightFin, nose },
       flames,
       flameMat,
+      landingGear,
+      vtolJets,
+      vtolPlumes,
       astro,
       pod,
       label,
@@ -383,8 +435,10 @@ class MultiplayerManager {
       isBot: !!isBot,
       visual,
       targetPos: new THREE.Vector3(),
+      targetVel: new THREE.Vector3(),
       targetQuat: new THREE.Quaternion(),
       mode: 'playing',
+      displayTag: name || id,
       boosting: false,
       brokenParts: [],
       initialized: false,
@@ -403,16 +457,52 @@ class MultiplayerManager {
 
     entry.targetPos.set(px, py, pz);
     entry.targetQuat.set(qx, qy, qz, qw).normalize();
-    entry.mode = st.m || 'playing';
+    if (Array.isArray(st.v) && st.v.length === 3 && st.v.every(Number.isFinite)) {
+      entry.targetVel.set(st.v[0], st.v[1], st.v[2]);
+    } else {
+      entry.targetVel.set(0, 0, 0);
+    }
+
+    const newMode = st.m || 'playing';
+    const modeChanged = newMode !== entry.mode;
+    entry.mode = newMode;
     entry.boosting = !!st.b;
     entry.brokenParts = Array.isArray(st.bp) ? st.bp : [];
     entry.lastSeen = performance.now();
+
+    // Update floating nametag suffix when landing/landed/on-foot/in-vehicle so players never look "stuck"
+    if (modeChanged) {
+      const suffixMap = {
+        vtol: ' · VTOL',
+        takeoff: ' · LIFTOFF',
+        landed: ' · LANDED',
+        onfoot: ' · EVA',
+        capsule: ' · POD',
+        rover: ' · ROVER',
+      };
+      const tag = entry.name.slice(0, 10) + (suffixMap[newMode] || '');
+      if (tag !== entry.displayTag) {
+        entry.displayTag = tag;
+        entry.visual.root.remove(entry.visual.label);
+        this._disposeLabel(entry.visual.label);
+        entry.visual.label = this._makeNameSprite(tag, entry.color);
+        entry.visual.root.add(entry.visual.label);
+      }
+    }
 
     if (!entry.initialized) {
       entry.visual.root.position.copy(entry.targetPos);
       entry.visual.root.quaternion.copy(entry.targetQuat);
       entry.initialized = true;
     }
+  }
+
+  sendImmediate(localState) {
+    if (!this.connected || !this.ws || this.ws.readyState !== WebSocket.OPEN || !localState) return;
+    try {
+      this.ws.send(JSON.stringify(localState));
+      this.sendTimer = 0.033;
+    } catch (e) {}
   }
 
   _removeRemotePlayer(id) {
@@ -540,31 +630,50 @@ class MultiplayerManager {
       }
     }
 
-    // Send local player state at ~20 Hz
+    // Send local player state at ~30 Hz while moving/landing, slower when parked landed
     if (this.connected && this.ws && this.ws.readyState === WebSocket.OPEN && localState) {
       this.sendTimer -= dt;
       if (this.sendTimer <= 0) {
-        this.sendTimer = 0.05;
+        this.sendTimer = localState.m === 'landed' ? 0.16 : 0.033;
         try {
           this.ws.send(JSON.stringify(localState));
         } catch (e) {}
       }
     }
 
-    // Smoothly interpolate all remote players & prune stale disconnected ghosts
+    // Smoothly predict (dead-reckon) & exponentially damp all remote players
     const now = performance.now();
-    const lerpAmt = Math.min(1, dt * 11);
+    const posSmooth = 1 - Math.exp(-15 * dt);
+    const rotSmooth = 1 - Math.exp(-14 * dt);
+    const predicted = new THREE.Vector3();
+
     for (const [id, entry] of Array.from(this.remotePlayers.entries())) {
       if (!entry.isBot && now - entry.lastSeen > 15000) {
         this._removeRemotePlayer(id);
         continue;
       }
       if (!entry.initialized) continue;
-      entry.visual.root.position.lerp(entry.targetPos, lerpAmt);
-      entry.visual.root.quaternion.slerp(entry.targetQuat, lerpAmt);
+
+      const ageSec = Math.min(0.22, Math.max(0, (now - entry.lastSeen) * 0.001));
+      if (entry.mode !== 'landed' && entry.targetVel.lengthSq() > 0.01) {
+        predicted.copy(entry.targetPos).addScaledVector(entry.targetVel, ageSec);
+      } else {
+        predicted.copy(entry.targetPos);
+      }
+
+      // Snap if absurdly far (e.g. respawn/teleport), otherwise silky exponential lerp/slerp
+      if (entry.visual.root.position.distanceTo(predicted) > 120) {
+        entry.visual.root.position.copy(predicted);
+        entry.visual.root.quaternion.copy(entry.targetQuat);
+      } else {
+        entry.visual.root.position.lerp(predicted, posSmooth);
+        entry.visual.root.quaternion.slerp(entry.targetQuat, rotSmooth);
+      }
 
       const isFoot = entry.mode === 'onfoot';
       const isPod = entry.mode === 'capsule' || entry.mode === 'rover';
+      const isVtol = entry.mode === 'vtol' || entry.mode === 'takeoff';
+      const isLanded = entry.mode === 'landed';
       entry.visual.ship.visible = !isFoot && !isPod;
       entry.visual.astro.visible = isFoot;
       entry.visual.pod.visible = isPod;
@@ -574,11 +683,20 @@ class MultiplayerManager {
           mesh.visible = !entry.brokenParts.includes(k);
         }
         const flicker = 0.85 + Math.sin(time * 50) * 0.15;
-        const sc = (entry.boosting ? 1.85 : 1.0) * flicker;
+        const sc = (entry.boosting ? 1.85 : isVtol ? 0.55 : 1.0) * flicker;
         entry.visual.flameMat.color.setHex(entry.boosting ? 0xfbbf24 : entry.color);
         for (const f of entry.visual.flames) {
-          f.visible = entry.mode !== 'landed';
+          f.visible = !isLanded;
           f.scale.set(1, 1, sc);
+        }
+        // Deploy landing skids during VTOL, takeoff, and while parked landed
+        entry.visual.landingGear.visible = isVtol || isLanded;
+        // Fire glowing ventral VTOL thruster jets while descending/taking off!
+        entry.visual.vtolJets.visible = isVtol;
+        if (isVtol) {
+          for (const j of entry.visual.vtolPlumes) {
+            j.scale.set(1, (entry.mode === 'takeoff' ? 1.45 : 0.95) * flicker, 1);
+          }
         }
       }
     }

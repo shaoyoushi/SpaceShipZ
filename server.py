@@ -166,36 +166,44 @@ def ensure_room_bots(room_id: str):
     return bots
 
 
-def quat_from_forward(fx: float, fy: float, fz: float):
-    """Build quaternion rotating local -Z to normalized (fx, fy, fz)."""
+def quat_from_forward_bank(fx: float, fy: float, fz: float, bank: float = 0.0):
+    """Build quaternion rotating local -Z to normalized (fx, fy, fz) with smooth local roll bank."""
     mag = math.sqrt(fx * fx + fy * fy + fz * fz) or 1.0
     fx, fy, fz = fx / mag, fy / mag, fz / mag
-    # local forward is (0, 0, -1), dot with target is -fz
     dot = -fz
     if dot > 0.9999:
-        return [0.0, 0.0, 0.0, 1.0]
-    if dot < -0.9999:
-        return [0.0, 1.0, 0.0, 0.0]
-    # cross((0,0,-1), (fx,fy,fz)) = (fy, -fx, 0)
-    qx, qy, qz, qw = fy, -fx, 0.0, 1.0 + dot
-    qm = math.sqrt(qx * qx + qy * qy + qz * qz + qw * qw) or 1.0
-    return [round(qx / qm, 4), round(qy / qm, 4), round(qz / qm, 4), round(qw / qm, 4)]
+        qx, qy, qz, qw = 0.0, 0.0, 0.0, 1.0
+    elif dot < -0.9999:
+        qx, qy, qz, qw = 0.0, 1.0, 0.0, 0.0
+    else:
+        qx, qy, qz, qw = fy, -fx, 0.0, 1.0 + dot
+        qm = math.sqrt(qx * qx + qy * qy + qz * qz + qw * qw) or 1.0
+        qx, qy, qz, qw = qx / qm, qy / qm, qz / qm, qw / qm
+    if abs(bank) > 0.001:
+        hb = bank * 0.5
+        rz, rw = math.sin(hb), math.cos(hb)
+        # Multiply q * (0, 0, rz, rw)
+        nx = qx * rw + qy * rz
+        ny = qy * rw - qx * rz
+        nz = qw * rz + qz * rw
+        nw = qw * rw - qz * rz
+        qx, qy, qz, qw = nx, ny, nz, nw
+    return [round(qx, 4), round(qy, 4), round(qz, 4), round(qw, 4)]
 
 
 def compute_bot_state(bot: dict, t: float):
     ang = t * bot["speed"] + bot["phase"]
-    # Orbit in open space near launch zone & AETHER PRIME approach corridor so players see them!
     cx, cy, cz = 40.0, 0.0, -135.0
     r = bot["orbitR"]
     x = cx + math.cos(ang) * r
     y = cy + bot["alt"] + math.sin(ang * 1.7) * 28.0
     z = cz + math.sin(ang) * r
 
-    # Tangent velocity vector
     vx = -math.sin(ang) * r * bot["speed"]
     vy = math.cos(ang * 1.7) * 28.0 * bot["speed"] * 1.7
     vz = math.cos(ang) * r * bot["speed"]
-    q = quat_from_forward(vx, vy, vz)
+    bank = -0.36 if bot["speed"] > 0 else 0.36
+    q = quat_from_forward_bank(vx, vy, vz, bank)
     boosting = math.sin(t * 0.45 + bot["phase"]) > 0.72
 
     st = {
@@ -250,8 +258,8 @@ def sanitize_num_list(val, expected_len: int, default):
 
 
 async def run_bots_loop():
-    """Update AI bot pilots in every active lobby at ~10 Hz."""
-    dt = 0.1
+    """Update AI bot pilots in every active lobby at ~15 Hz."""
+    dt = 0.066
     t = 0.0
     while True:
         await asyncio.sleep(dt)

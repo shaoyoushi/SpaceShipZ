@@ -1532,6 +1532,7 @@ class SpaceShipZGame {
     this.el.vtolHud.classList.remove('hidden');
     this.showCallout(`VTOL MODE · PILOT TO TOUCHDOWN`, 'emerald');
     this._syncUI();
+    if (this.mp) this.mp.sendImmediate(this._buildMpLocalState());
   }
 
   _abortVtolToFlight() {
@@ -1545,6 +1546,7 @@ class SpaceShipZGame {
     this.currentSpeed = Math.max(this.baseSpeed * 0.78, 56);
     this.showCallout('VTOL ABORTED · FLIGHT MODE', '');
     this._syncUI();
+    if (this.mp) this.mp.sendImmediate(this._buildMpLocalState());
   }
 
   _finishLanding() {
@@ -1594,6 +1596,7 @@ class SpaceShipZGame {
 
     this._syncUI();
     this._updateHUD();
+    if (this.mp) this.mp.sendImmediate(this._buildMpLocalState());
   }
 
   _beginPoweredTakeoff() {
@@ -1613,6 +1616,7 @@ class SpaceShipZGame {
     this._spawnBurst(this.ship.root.position, this.activePlanet.atmoColor, 18, 12, false);
     this.showCallout(`POWERED LIFTOFF · ${this.activePlanet.name}`, '');
     this._syncUI();
+    if (this.mp) this.mp.sendImmediate(this._buildMpLocalState());
   }
 
   // ================= EVA: leave the spacecraft & explore on foot =================
@@ -1738,6 +1742,7 @@ class SpaceShipZGame {
     this.audio.playAirlock();
     this.showCallout('EVA · SUIT PRESSURIZED · EXPLORE ON FOOT', 'emerald');
     this._syncUI();
+    if (this.mp) this.mp.sendImmediate(this._buildMpLocalState());
   }
 
   _enterShip() {
@@ -1761,6 +1766,7 @@ class SpaceShipZGame {
     this.audio.playAirlock();
     this.showCallout('BOARDED · BACK IN THE COCKPIT', 'emerald');
     this._syncUI();
+    if (this.mp) this.mp.sendImmediate(this._buildMpLocalState());
   }
 
   _updateFoot(dt) {
@@ -2301,6 +2307,7 @@ class SpaceShipZGame {
     this.audio.playAirlock();
     this.showCallout('FLIGHT CAPSULE DEPLOYED · LOW-ALTITUDE MODE', '');
     this._syncUI();
+    if (this.mp) this.mp.sendImmediate(this._buildMpLocalState());
   }
 
   _deployRover() {
@@ -2345,6 +2352,7 @@ class SpaceShipZGame {
     this.audio.playAirlock();
     this.showCallout('ROVER CAR DEPLOYED · EXPLORE THE SURFACE', 'amber');
     this._syncUI();
+    if (this.mp) this.mp.sendImmediate(this._buildMpLocalState());
   }
 
   _returnFromVehicle() {
@@ -2362,6 +2370,7 @@ class SpaceShipZGame {
     this.audio.playAirlock();
     this.showCallout(wasCapsule ? 'CAPSULE DOCKED · BACK IN SHIP' : 'ROVER DOCKED · BACK IN SHIP', 'emerald');
     this._syncUI();
+    if (this.mp) this.mp.sendImmediate(this._buildMpLocalState());
   }
 
   _updateCapsule(dt) {
