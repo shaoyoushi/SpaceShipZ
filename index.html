@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>SpaceShipZ — 3D Starfighter Flight</title>
-  <link rel="stylesheet" href="style.css" />
+  <link rel="stylesheet" href="style.css?v=3" />
 </head>
 <body>
   <!-- 3D WebGL Canvas Container -->
@@ -214,6 +214,38 @@
 
     <!-- Floating Callouts (Near Miss, Gate Bonus, Sector Up, Shield Restored) -->
     <div id="callout-container"></div>
+
+    <!-- Player Locator Compass Bar (shows bearing & distance to other players/bots) -->
+    <div id="player-locator" class="player-locator" aria-label="Player locator bar">
+      <div class="locator-track">
+        <span class="locator-tick" style="left: 10%">-90°</span>
+        <span class="locator-tick" style="left: 30%">-45°</span>
+        <span class="locator-tick center" style="left: 50%">▼</span>
+        <span class="locator-tick" style="left: 70%">+45°</span>
+        <span class="locator-tick" style="left: 90%">+90°</span>
+      </div>
+      <div id="locator-markers" class="locator-markers"></div>
+    </div>
+
+    <!-- Surrounding Objects & Players Tactical Radar Map -->
+    <div id="tactical-map" class="tactical-map" aria-label="Surrounding radar map">
+      <div class="map-header">
+        <span class="map-title">RADAR</span>
+        <div class="map-controls">
+          <button type="button" id="btn-map-zoom" class="map-btn" title="Cycle Radar Range (Tab)">350M</button>
+          <button type="button" id="btn-map-toggle" class="map-btn icon" title="Collapse / Expand Map">−</button>
+        </div>
+      </div>
+      <div class="map-body">
+        <canvas id="tactical-map-canvas" width="168" height="168"></canvas>
+        <div class="map-legend">
+          <span><i class="leg-dot plr"></i>PLR</span>
+          <span><i class="leg-dot enm"></i>ENM</span>
+          <span><i class="leg-dot obj"></i>OBJ</span>
+          <span><i class="leg-dot pln"></i>PLN</span>
+        </div>
+      </div>
+    </div>
 
     <!-- Compact Multiplayer Chat Feed & Input (Press T to chat) -->
     <div id="mp-chat" class="mp-chat">
@@ -465,6 +497,6 @@
   <script src="js/obstacles.js"></script>
   <script src="js/combat.js?v=2"></script>
   <script src="js/multiplayer.js?v=3"></script>
-  <script src="js/game.js?v=8"></script>
+  <script src="js/game.js?v=10"></script>
 </body>
 </html>

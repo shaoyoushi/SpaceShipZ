@@ -67,6 +67,15 @@ class SpaceShipZGame {
     this.planetsVisited = 0;
     this._nearestPlanetInfo = null;
     this._lockedTarget = false;
+    this.mapRanges = [350, 1200, 6000];
+    this.mapRangeLabels = ['350M', '1.2KM', '6.0KM'];
+    this.mapRangeIndex = 0;
+    this.mapCollapsed = false;
+    this._navTmpDelta = new THREE.Vector3();
+    this._navTmpFwd = new THREE.Vector3();
+    this._navTmpRight = new THREE.Vector3();
+    this._navTmpPos = new THREE.Vector3();
+    this._locatorNodes = new Map();
     this.inAtmosphere = false;
     this.atmoPlanetId = null;
     this.clearedAtmoCalloutDone = false;
@@ -209,6 +218,14 @@ class SpaceShipZGame {
       mpChatLog: document.getElementById('mp-chat-log'),
       mpChatInputRow: document.getElementById('mp-chat-input-row'),
       mpChatInput: document.getElementById('mp-chat-input'),
+
+      // Locator Bar & Tactical Map
+      playerLocator: document.getElementById('player-locator'),
+      locatorMarkers: document.getElementById('locator-markers'),
+      tacticalMap: document.getElementById('tactical-map'),
+      tacticalMapCanvas: document.getElementById('tactical-map-canvas'),
+      btnMapZoom: document.getElementById('btn-map-zoom'),
+      btnMapToggle: document.getElementById('btn-map-toggle'),
 
       // HUD values
       score: document.getElementById('hud-score'),
@@ -405,6 +422,9 @@ class SpaceShipZGame {
           this.toggleMouseSteer();
         } else if (code === 'KeyN') {
           this.toggleMute();
+        } else if (code === 'Tab' && this.state !== 'menu' && this.state !== 'gameover') {
+          e.preventDefault();
+          this.cycleMapRange();
         } else if (code === 'KeyE' && (this.state === 'landed' || this.state === 'onfoot' || this.state === 'capsule' || this.state === 'rover')) {
           if (this.state === 'landed') this._exitShip();
           else if (this.state === 'onfoot') this._enterShip();
@@ -592,6 +612,20 @@ class SpaceShipZGame {
         this.mp.setProfile(this.el.mpNameInput.value, this.el.mpRoomInput.value);
       }
     });
+    if (this.el.btnMapZoom) {
+      this.el.btnMapZoom.addEventListener('click', () => {
+        this.cycleMapRange();
+        this.el.btnMapZoom.blur();
+      });
+    }
+    if (this.el.btnMapToggle) {
+      this.el.btnMapToggle.addEventListener('click', () => {
+        this.mapCollapsed = !this.mapCollapsed;
+        this.el.tacticalMap.classList.toggle('collapsed', this.mapCollapsed);
+        this.el.btnMapToggle.textContent = this.mapCollapsed ? '+' : '−';
+        this.el.btnMapToggle.blur();
+      });
+    }
 
     // Mobile Mode toggle (Start screen + HUD pill)
     this.el.optMobileMode.checked = this.mobileMode;
@@ -2645,7 +2679,361 @@ class SpaceShipZGame {
       blips.push({ kind: 'asteroid', x: rx, y: ry });
       astCount++;
     }
+
+    // Other players & bots on cockpit MFD radar too
+    if (this.mp) {
+      for (const p of this.mp.getRemoteRadarPoints(shipPos, forward, right)) {
+        blips.push(p);
+      }
+    }
     return blips;
+  }
+
+  cycleMapRange() {
+    this.mapRangeIndex = (this.mapRangeIndex + 1) % this.mapRanges.length;
+    if (this.el.btnMapZoom) {
+      this.el.btnMapZoom.textContent = this.mapRangeLabels[this.mapRangeIndex];
+    }
+  }
+
+  _getNavFrame() {
+    const pos = this._navTmpPos;
+    const fwd = this._navTmpFwd;
+    const right = this._navTmpRight;
+    if (this.state === 'onfoot') {
+      pos.copy(this.footPos);
+      fwd.copy(this.footHeading).normalize();
+      right.crossVectors(fwd, this.footNormal).normalize();
+      return { pos, fwd, right, inSubVehicle: true };
+    }
+    if (this.state === 'capsule' || this.state === 'rover') {
+      pos.copy(this.vehPos);
+      fwd.copy(this.vehHeading).normalize();
+      right.crossVectors(fwd, this.vehNormal).normalize();
+      return { pos, fwd, right, inSubVehicle: true };
+    }
+    pos.copy(this.ship.root.position);
+    fwd.copy(this.ship.getForward());
+    right.copy(this.ship.getRight());
+    return { pos, fwd, right, inSubVehicle: false };
+  }
+
+  _formatDist(m) {
+    if (m >= 1000) return `${(m / 1000).toFixed(1)}K`;
+    return `${Math.round(m)}M`;
+  }
+
+  _updatePlayerLocator(frame) {
+    const container = this.el.locatorMarkers;
+    if (!container) return;
+
+    const delta = this._navTmpDelta;
+    const activeIds = new Set();
+    let count = 0;
+
+    // Nearest planet indicator on the locator ribbon
+    if (this._nearestPlanetInfo && this._nearestPlanetInfo.planet) {
+      const p = this._nearestPlanetInfo.planet;
+      delta.subVectors(p.pos, frame.pos);
+      const dist = Math.max(0, delta.length() - p.radius);
+      if (dist > 35 && dist < 8000) {
+        const ang = Math.atan2(delta.dot(frame.right), delta.dot(frame.fwd));
+        const deg = ang * (180 / Math.PI);
+        const pct = THREE.MathUtils.clamp(50 + (deg / 90) * 42, 7, 93);
+        const id = '__planet__';
+        activeIds.add(id);
+        let node = this._locatorNodes.get(id);
+        if (!node) {
+          node = document.createElement('div');
+          node.className = 'locator-marker planet';
+          container.appendChild(node);
+          this._locatorNodes.set(id, node);
+        }
+        node.style.left = `${pct.toFixed(1)}%`;
+        node.style.setProperty('--loc-color', '#38bdf8');
+        const arrow = deg < -90 ? '◄ ' : deg > 90 ? ' ►' : '';
+        node.textContent = `${deg < -90 ? arrow : ''}◉ ${p.name.slice(0, 7)} ${this._formatDist(dist)}${deg > 90 ? arrow : ''}`;
+      }
+    }
+
+    // Other players & bots (sorted by bearing so nearby markers don't hide each other)
+    if (this.mp && this.mp.remotePlayers) {
+      const items = [];
+      for (const entry of this.mp.remotePlayers.values()) {
+        if (!entry.initialized) continue;
+        delta.subVectors(entry.visual.root.position, frame.pos);
+        const dist = delta.length();
+        const ang = Math.atan2(delta.dot(frame.right), delta.dot(frame.fwd));
+        const deg = ang * (180 / Math.PI);
+        const behind = Math.abs(deg) > 90;
+        const pct = THREE.MathUtils.clamp(50 + (deg / 90) * 40, 10, 90);
+        items.push({ entry, dist, deg, behind, pct });
+      }
+      items.sort((a, b) => a.pct - b.pct);
+
+      // Gentle left-to-right separation pass (max 2-pass nudge)
+      const minGap = 19;
+      for (let pass = 0; pass < 2; pass++) {
+        for (let i = 1; i < items.length; i++) {
+          const gap = items[i].pct - items[i - 1].pct;
+          if (gap < minGap) {
+            const push = (minGap - gap) * 0.5;
+            items[i - 1].pct = Math.max(9, items[i - 1].pct - push);
+            items[i].pct = Math.min(91, items[i].pct + push);
+          }
+        }
+      }
+
+      for (const it of items) {
+        const { entry, dist, deg, behind, pct } = it;
+        const colHex = '#' + entry.color.toString(16).padStart(6, '0');
+        const shortName = entry.name.replace(/^BOT-/, '').slice(0, 7);
+
+        activeIds.add(entry.id);
+        count++;
+        let node = this._locatorNodes.get(entry.id);
+        if (!node) {
+          node = document.createElement('div');
+          node.className = 'locator-marker';
+          const dot = document.createElement('span');
+          dot.className = 'loc-dot';
+          const txt = document.createElement('span');
+          txt.className = 'loc-txt';
+          node.appendChild(dot);
+          node.appendChild(txt);
+          container.appendChild(node);
+          this._locatorNodes.set(entry.id, node);
+        }
+        node.classList.toggle('behind', behind);
+        node.style.left = `${pct.toFixed(1)}%`;
+        node.style.setProperty('--loc-color', colHex);
+        const modeTag =
+          entry.mode === 'vtol'
+            ? ' VTOL'
+            : entry.mode === 'landed'
+            ? ' LND'
+            : entry.mode === 'onfoot'
+            ? ' EVA'
+            : entry.mode === 'takeoff'
+            ? ' LIFT'
+            : '';
+        const pre = deg < -90 ? '◄ ' : '';
+        const post = deg > 90 ? ' ►' : '';
+        node.lastChild.textContent = `${pre}${shortName} ${this._formatDist(dist)}${modeTag}${post}`;
+      }
+    }
+
+    // Empty notice when no other pilots are online
+    const emptyId = '__empty__';
+    if (count === 0) {
+      activeIds.add(emptyId);
+      let node = this._locatorNodes.get(emptyId);
+      if (!node) {
+        node = document.createElement('div');
+        node.className = 'locator-empty';
+        node.textContent = 'NO OTHER PILOTS IN RANGE';
+        container.appendChild(node);
+        this._locatorNodes.set(emptyId, node);
+      }
+    }
+
+    // Prune stale nodes
+    for (const [id, node] of Array.from(this._locatorNodes.entries())) {
+      if (!activeIds.has(id)) {
+        node.remove();
+        this._locatorNodes.delete(id);
+      }
+    }
+  }
+
+  _drawTacticalMap(frame) {
+    if (this.mapCollapsed || !this.el.tacticalMapCanvas) return;
+    const canvas = this.el.tacticalMapCanvas;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const w = canvas.width;
+    const h = canvas.height;
+    const cx = w * 0.5;
+    const cy = h * 0.5;
+    const radius = w * 0.46;
+    const range = this.mapRanges[this.mapRangeIndex];
+    const delta = this._navTmpDelta;
+
+    ctx.clearRect(0, 0, w, h);
+
+    // Clip to circular radar dish
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius + 3, 0, Math.PI * 2);
+    ctx.clip();
+
+    // Subtle range rings & crosshairs
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.16)';
+    ctx.lineWidth = 1;
+    [0.33, 0.66, 1.0].forEach((frac) => {
+      ctx.beginPath();
+      ctx.arc(cx, cy, radius * frac, 0, Math.PI * 2);
+      ctx.stroke();
+    });
+    ctx.beginPath();
+    ctx.moveTo(cx - radius, cy);
+    ctx.lineTo(cx + radius, cy);
+    ctx.moveTo(cx, cy - radius);
+    ctx.lineTo(cx, cy + radius);
+    ctx.stroke();
+
+    // Forward field-of-view cone
+    ctx.fillStyle = 'rgba(56, 189, 248, 0.08)';
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.arc(cx, cy, radius, -Math.PI * 0.68, -Math.PI * 0.32);
+    ctx.closePath();
+    ctx.fill();
+
+    // Rotating sweep line
+    const sweepAng = (this.elapsedTime * 1.45) % (Math.PI * 2);
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.28)';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.lineTo(cx + Math.cos(sweepAng) * radius, cy + Math.sin(sweepAng) * radius);
+    ctx.stroke();
+
+    // Helper: project world pos into radar canvas coordinates (forward = UP)
+    const proj = (worldPos, clampEdge = true) => {
+      delta.subVectors(worldPos, frame.pos);
+      const dist = delta.length();
+      const rx = delta.dot(frame.right) / range;
+      const ry = -delta.dot(frame.fwd) / range;
+      let px = rx * radius;
+      let py = ry * radius;
+      const d = Math.hypot(px, py);
+      const clipped = d > radius - 5;
+      if (clipped && clampEdge && d > 0.001) {
+        const s = (radius - 5) / d;
+        px *= s;
+        py *= s;
+      }
+      return { x: cx + px, y: cy + py, dist, clipped };
+    };
+
+    // 1. Massive Planets
+    for (const p of this.planets.getActivePlanets()) {
+      const pt = proj(p.pos, true);
+      if (pt.dist - p.radius > range * 1.35) continue;
+      const pr = THREE.MathUtils.clamp((p.radius / range) * radius, 4.5, radius * 0.72);
+      ctx.fillStyle = pt.clipped ? 'rgba(56, 189, 248, 0.35)' : 'rgba(56, 189, 248, 0.22)';
+      ctx.strokeStyle = p.atmoColor !== undefined ? '#' + p.atmoColor.toString(16).padStart(6, '0') : '#38bdf8';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.arc(pt.x, pt.y, pt.clipped ? 4.5 : pr, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      if (!pt.clipped && pr >= 9) {
+        ctx.fillStyle = 'rgba(224, 242, 254, 0.85)';
+        ctx.font = 'bold 8px monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText(p.name.slice(0, 8), pt.x, pt.y + 3);
+      }
+    }
+
+    // 2. Surrounding Obstacles (Asteroids, Mines, Gates)
+    for (const o of this.obstacles.obstacles) {
+      if (!o.mesh) continue;
+      const pt = proj(o.mesh.position, false);
+      if (pt.clipped) continue;
+      if (o.type === 'gate') {
+        ctx.strokeStyle = '#fbbf24';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, 4, 0, Math.PI * 2);
+        ctx.stroke();
+      } else if (o.type === 'mine') {
+        ctx.fillStyle = '#fb923c';
+        ctx.fillRect(pt.x - 2, pt.y - 2, 4, 4);
+      } else {
+        ctx.fillStyle = 'rgba(148, 163, 184, 0.78)';
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, 2.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // 3. Hostile Enemies
+    for (const e of this.combat.enemies) {
+      if (!e.mesh) continue;
+      const pt = proj(e.mesh.position, true);
+      if (pt.dist > range * 1.8) continue;
+      ctx.fillStyle = '#fb7185';
+      ctx.beginPath();
+      ctx.moveTo(pt.x, pt.y - 4.2);
+      ctx.lineTo(pt.x + 3.6, pt.y + 3.2);
+      ctx.lineTo(pt.x - 3.6, pt.y + 3.2);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // 4. Own Parked Ship marker (when on foot / capsule / rover)
+    if (frame.inSubVehicle) {
+      const sp = proj(this.ship.root.position, true);
+      ctx.strokeStyle = '#38bdf8';
+      ctx.fillStyle = 'rgba(56, 189, 248, 0.45)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(sp.x, sp.y, 4.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#bae6fd';
+      ctx.font = 'bold 8px monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText('SHIP', sp.x, sp.y - 7);
+    }
+
+    // 5. Other Players & Bots (with short callsign labels)
+    if (this.mp && this.mp.remotePlayers) {
+      for (const entry of this.mp.remotePlayers.values()) {
+        if (!entry.initialized) continue;
+        const pt = proj(entry.visual.root.position, true);
+        const colHex = '#' + entry.color.toString(16).padStart(6, '0');
+        ctx.fillStyle = colHex;
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, pt.clipped ? 3.5 : 4.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        const label = entry.name.replace(/^BOT-/, '').slice(0, 5);
+        ctx.fillStyle = '#f8fafc';
+        ctx.font = 'bold 8px monospace';
+        ctx.textAlign = 'center';
+        const ly = pt.y < 16 ? pt.y + 11 : pt.y - 7;
+        ctx.fillText(label, pt.x, ly);
+      }
+    }
+
+    // 6. Center Local Player Arrow (always points UP)
+    ctx.fillStyle = '#ffffff';
+    ctx.strokeStyle = '#0ea5e9';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - 6.5);
+    ctx.lineTo(cx + 4.8, cy + 4.8);
+    ctx.lineTo(cx, cy + 2.2);
+    ctx.lineTo(cx - 4.8, cy + 4.8);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.restore();
+  }
+
+  _updateNavWidgets() {
+    if (this.state === 'menu' || this.state === 'gameover' || this.state === 'dying') return;
+    const frame = this._getNavFrame();
+    this._updatePlayerLocator(frame);
+    this._drawTacticalMap(frame);
   }
 
   _triggerGameOver() {
@@ -2932,6 +3320,8 @@ class SpaceShipZGame {
     this.el.boostText.textContent = `${boostPct}%`;
     this.el.boostBar.style.width = `${boostPct}%`;
     this.el.boostBar.classList.toggle('boosting', this.boosting);
+
+    this._updateNavWidgets();
   }
 
   _loop(now) {
@@ -3240,6 +3630,7 @@ class SpaceShipZGame {
       this.env.update(dt, this.ship.root.position, this.ship.worldVelocity, false, this.sectorIndex, this.elapsedTime, this._nearestPlanetInfo);
       this._updateParticles(dt);
       this._updateCamera(dt, this.elapsedTime);
+      this._updateNavWidgets();
       this.renderer.render(this.scene, this.camera);
       return;
     }
